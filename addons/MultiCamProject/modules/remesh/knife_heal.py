@@ -151,13 +151,25 @@ def _sizes(edges, find):
     return size
 
 
-def heal(bm, gap=GAP):
+def edge_key(e):
+    """An edge by where its two ends are: the Knife does not move old vertices, but it does
+    renumber, so a key from before the cut still finds the same edge after it."""
+    a, b = (tuple(round(c, 6) for c in v.co) for v in e.verts)
+    return (a, b) if a <= b else (b, a)
+
+
+def selected_keys(bm):
+    return {edge_key(e) for e in bm.edges if e.select}
+
+
+def heal(bm, gap=GAP, before=frozenset()):
     """Close the gaps of the selected cut, between its own pieces and to the seams already
     there (a cut ending a little short of an older seam), and mark it as a seam.
+    before: edge_key()s selected before the Knife - not the cut, left alone.
     Returns (closed, left, edges): gaps closed, open ends left, seam edges of the cut."""
     cut, old = [], set()
     for e in bm.edges:
-        if e.select:
+        if e.select and (not before or edge_key(e) not in before):
             cut.append(e)
         elif e.seam:
             old.update(e.verts)
@@ -262,6 +274,12 @@ class MULTICAMPROJECT_OT_HealKnife(bpy.types.Operator):
     def invoke(self, context, event):
         self._obj = context.edit_object
         self._base = _counts(self._obj)
+        # what was selected is not the cut: in Face select mode the Knife's new edges are
+        # flushed away (no whole face) and only the old selection would be left to mark
+        self._before = selected_keys(bmesh.from_edit_mesh(self._obj.data))
+        ts = context.tool_settings
+        if not any(ts.mesh_select_mode[:2]):        # Face only: the cut is edges
+            ts.mesh_select_mode = (False, True, False)
         wm = context.window_manager
         wm.modal_handler_add(self)      # first: the Knife's handler goes above ours
         bpy.ops.mesh.knife_tool('INVOKE_DEFAULT',
@@ -288,7 +306,7 @@ class MULTICAMPROJECT_OT_HealKnife(bpy.types.Operator):
         if _counts(obj) != self._base:      # the Knife confirmed: its cut is selected
             self._stop(context)
             bm = bmesh.from_edit_mesh(obj.data)
-            closed, left, n = heal(bm)
+            closed, left, n = heal(bm, before=self._before)
             bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=True)
             msg = f"Heal Cut: {n} edges as seam, closed {closed} gap{'s' * (closed != 1)}"
             if left:
