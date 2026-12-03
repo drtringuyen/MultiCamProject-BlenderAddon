@@ -65,7 +65,7 @@ COLOR = (1.0, 0.85, 0.2, 1.0)
 CLOSE_COLOR = (0.3, 1.0, 0.4, 1.0)
 NAVIGATE = {'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE', 'TRACKPADPAN', 'TRACKPADZOOM',
             'MOUSEROTATE', 'MOUSESMARTZOOM'}
-_preview = {"lines": None, "handle": None}
+_preview = {"lines": None, "handle": None, "object": None}     # object: whose cut is drawn
 TRACE_PX = 6.0          # the preview samples the drawn line this often (x UI scale)
 TRACE_LAYERS = 12       # Cut Through: at most this many surfaces behind each other
 
@@ -105,6 +105,8 @@ def forget(obj):
     """The last cut is no longer remembered (a new cut starts)."""
     for name in (CUT_EDGES, CUT_FACES, CUT_RIM, CUT_PIECE):
         _drop(obj, name)
+    if _preview["object"] in (None, obj.name):
+        hide_preview()          # the outline goes with the cut it drew
 
 
 def remembers(obj):
@@ -181,8 +183,24 @@ def set_seam(obj):
     return int(flags.sum())
 
 
+def _preview_stale():
+    """The drawn cut is gone: its object deleted or its mesh no longer marks a cut (a
+    Decimate, a bake, Undo or any code that dropped the attribute)."""
+    obj = bpy.data.objects.get(_preview["object"] or "")
+    return obj is None or obj.type != 'MESH' or CUT_EDGES not in obj.data.attributes
+
+
+def _hide_later():
+    hide_preview()
+    return None
+
+
 def _draw_preview():
     if not _preview["lines"]:
+        return
+    if _preview_stale():
+        _preview["lines"] = None            # nothing drawn from now on
+        bpy.app.timers.register(_hide_later, first_interval=0.0)    # not inside the draw
         return
     sh = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
     gpu.state.blend_set('ALPHA')
@@ -205,6 +223,7 @@ def show_preview(obj):
     m = np.array(obj.matrix_world, np.float32)
     co = co.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
     _preview["lines"] = [tuple(p) for p in co[ev.reshape(-1, 2)[flags].ravel()].tolist()]
+    _preview["object"] = obj.name
     if _preview["handle"] is None:
         _preview["handle"] = bpy.types.SpaceView3D.draw_handler_add(
             _draw_preview, (), 'WINDOW', 'POST_VIEW')
@@ -213,6 +232,7 @@ def show_preview(obj):
 
 def hide_preview():
     _preview["lines"] = None
+    _preview["object"] = None
     if _preview["handle"] is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_preview["handle"], 'WINDOW')
         _preview["handle"] = None
