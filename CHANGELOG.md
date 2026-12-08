@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Folders follow a renamed room (2026-12-08)
+
+- A folder setting (Scan Textures, Bake, Export, Photos, Overrides) whose folder is gone points
+  at the same folder next to the .blend when it is there, on open and before every save: a room
+  folder renamed (13.PanelA_Open -> 14.PanelA_Open) no longer leaves the add-on on the old name.
+- A folder that exists is never changed, and one with nothing like it next to the file stays as
+  it is (an Export into the Unity project on another computer is not reset).
+- The bake and export folders are made only inside the .blend's folder or where their parent
+  exists: a save no longer makes an empty copy of the old room folder.
+
 ### Camera boxes deleted (2026-12-08)
 
 - RealityCapture puts a small closed box at every camera into the scan mesh (15.Curtains01:

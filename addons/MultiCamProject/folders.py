@@ -680,13 +680,23 @@ def _is_project(scene):
     return any(roles.find(scene, r) is not None for r in ('OBJECTS', 'EXPORT', 'ORIGINALS'))         or bool(photo_objects())
 
 
+def _may_make(path):
+    """A missing folder is made only inside the .blend's folder, or where its parent is: a
+    room folder renamed while its file was open left settings on the old name, and each save
+    made an empty 13.PanelA_Open/01.Bake + Export next to the real 14.PanelA_Open
+    (2026-12-08)."""
+    here = os.path.normcase(os.path.dirname(os.path.abspath(bpy.data.filepath)))
+    p = os.path.normcase(os.path.normpath(path))
+    return p.startswith(here + os.sep) or os.path.isdir(os.path.dirname(p))
+
+
 def make_dir(scene, role):
     """Create the role's folder when it is missing (saved .blend only: // needs a place).
     Returns the path made, else None."""
     if not bpy.data.filepath:
         return None
     path = folder(scene, role)
-    if not path or os.path.isdir(path):
+    if not path or os.path.isdir(path) or not _may_make(path):
         return None
     try:
         os.makedirs(path, exist_ok=True)
@@ -696,6 +706,71 @@ def make_dir(scene, role):
     _DIRS.pop(path, None)
     print(f"[MultiCamProject] created {path}")
     return path
+
+
+# every folder setting: (property group, property name, default)
+FOLDER_SETTINGS = (("multicamproject_props", "scan_textures_folder", DEFAULTS['OBJECTS']),
+                   ("multicamproject_bake_settings", "output_dir", DEFAULTS['ORIGINALS']),
+                   ("multicamproject_export", "folder", DEFAULTS['EXPORT']),
+                   ("multicamproject_props", "photos_folder", DEFAULTS['CAMERAS']),
+                   ("multicamproject_props", "texture_override_folder", "//02.Overrides/"))
+SUFFIX_MAX = 4      # path parts kept from the old folder (00.Scan/01.FBX/fbx is 3)
+
+
+def _moved_to(old):
+    """Where a missing folder is now, next to the .blend: the longest end of its path that
+    exists here (…/13.PanelA_Open/00.Scan/01.FBX/fbx -> //00.Scan/01.FBX/fbx). None when
+    no part of it is here."""
+    here = os.path.dirname(os.path.abspath(bpy.data.filepath))
+    parts = [p for p in os.path.normpath(old).split(os.sep) if p]
+    for k in range(min(SUFFIX_MAX, len(parts) - 1), 0, -1):
+        cand = os.path.join(here, *parts[-k:])
+        if os.path.isdir(cand):
+            return cand
+    return None
+
+
+def repoint_missing(scene):
+    """Each folder setting whose folder is gone points at the same folder next to the .blend
+    when it is there (a room folder renamed or moved: 13.PanelA_Open -> 14.PanelA_Open). A
+    folder that exists is never changed (Curtains02's Export into the Unity project), nor one
+    with nothing like it here. Returns [(setting, new value)]."""
+    out = []
+    for group, attr, _default in FOLDER_SETTINGS:
+        pg = getattr(scene, group, None)
+        cur = getattr(pg, attr, "") if pg is not None else ""
+        if not cur:
+            continue
+        old = os.path.normpath(bpy.path.abspath(cur))
+        if os.path.isdir(old):
+            continue
+        # only the same folder found here: never a default in place of a folder that is just
+        # not on this computer (an Export into the Unity project on another machine)
+        new = _moved_to(old)
+        if new is None:
+            continue
+        # not os.path.join(..., ""): Windows reads //01.Bake as a network share, no separator
+        value = _rel(new).rstrip("\\/") + os.sep
+        setattr(pg, attr, value)
+        _DIRS.pop(old, None)
+        out.append((attr, value))
+    return out
+
+
+def repoint_all():
+    """repoint_missing for every scene that uses the add-on (file load and save)."""
+    if not bpy.data.filepath:
+        return None
+    for scene in bpy.data.scenes:
+        try:
+            if not _is_project(scene):
+                continue
+            for attr, value in repoint_missing(scene):
+                print(f"[MultiCamProject] {scene.name}: {attr} pointed at {value} "
+                      "(its folder was gone)")
+        except Exception as e:      # never break a load / save over a folder
+            print(f"[MultiCamProject] folder repoint skipped: {e}")
+    return None
 
 
 def make_dirs():
@@ -740,6 +815,7 @@ def _fill_roles():
 def _startup():
     _pin_old()      # first: a file kept on 01.Baking never gets an empty 01.Bake
     _fill_roles()
+    repoint_all()   # before make_dirs: a folder that moved is found, not made again
     make_dirs()
     relink_all_missing()
     return None
@@ -751,12 +827,18 @@ def _on_load(_):
 
 
 @persistent
+def _on_save_pre(_):
+    repoint_all()   # before: the file is written with the folders as they are now
+
+
+@persistent
 def _on_save(_):
     make_dirs()
 
 
 def register():
     bpy.app.handlers.load_post.append(_on_load)
+    bpy.app.handlers.save_pre.append(_on_save_pre)
     bpy.app.handlers.save_post.append(_on_save)
     # the file already open when the add-on is (re)installed; after the modules registered
     bpy.app.timers.register(_startup, first_interval=0.2)
@@ -765,5 +847,7 @@ def register():
 def unregister():
     if _on_save in bpy.app.handlers.save_post:
         bpy.app.handlers.save_post.remove(_on_save)
+    if _on_save_pre in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.remove(_on_save_pre)
     if _on_load in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_on_load)
