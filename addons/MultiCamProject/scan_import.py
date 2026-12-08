@@ -433,6 +433,8 @@ def draw(layout, context):
         row.label(text=f"Importing {RUN.frac:.0%}: {RUN.text}", icon='TIME')
     else:
         row.operator("multicamproject.import_scan", icon='IMPORT')
+    # a file made before the import deleted them: RealityCapture's box at every camera
+    row.operator("multicamproject.delete_camera_boxes", icon='OUTLINER_OB_CAMERA')
     rep = report(context.scene)
     if not rep:
         return
@@ -448,6 +450,8 @@ def draw(layout, context):
     info.label(text=f"{rep.get('csv', '')}, floor was tilted {rep.get('tilt')} deg"
                + (f", {rep['photos_missing']} photos missing" if rep.get("photos_missing")
                   else ""))
+    if rep.get("camera_boxes"):
+        info.label(text=f"{rep['camera_boxes']} camera boxes deleted from the scan")
 
 
 _classes = (MULTICAMPROJECT_OT_ImportScan, MULTICAMPROJECT_OT_ImportScanRun,

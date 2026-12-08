@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Camera boxes deleted (2026-12-08)
+
+- RealityCapture puts a small closed box at every camera into the scan mesh (15.Curtains01:
+  157 boxes for 157 cameras), textured from the photos. Import Scan Folder deletes them.
+- 01 Setup: Delete Camera Boxes finds them in every mesh of a file made before (the scan and
+  its Remesh copy, where the Decimate left them as small leftovers), selects those objects,
+  lists the count and deletes them on OK. About 5 s for a 15M-face scan, no Edit Mode. Objects
+  sent out to a work window are skipped.
+
 ### No full-size Remesh copy in the main file (2026-12-08)
 
 - A 0C Remesh copy whose Decimate was left to a work window that never comes (Automate's

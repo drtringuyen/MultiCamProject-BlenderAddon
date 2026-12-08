@@ -154,6 +154,27 @@ def top_collection(scene, name):
     return col
 
 
+def _addon_module(name):
+    import importlib
+    addon = next(m for m in bpy.context.preferences.addons.keys()
+                 if m.split(".")[-1] == "MultiCamProject")
+    return importlib.import_module(f"{addon}.{name}")
+
+
+def delete_camera_boxes(scene, mesh):
+    """RealityCapture's small box at every camera, in the mesh: deleted (camera_boxes.py).
+    Returns how many."""
+    try:
+        cb = _addon_module("camera_boxes")
+        mask, boxes = cb.find(mesh, cb._cameras(scene))
+        if boxes:
+            cb.delete(mesh, mask)
+        return boxes
+    except Exception as e:      # never fail the build over it: 01 Setup has the button
+        print(f"camera boxes not deleted: {e}", flush=True)
+        return 0
+
+
 def light_file(mesh):
     """The main file opens light (2026-12-08: a 15M-face scan was barely touchable): every
     3D View in Solid (Material Preview loads each 8K scan texture and redraws the scan with
@@ -178,10 +199,7 @@ def light_file(mesh):
     if sheets:
         out.append(f"{sheets} Spreadsheet(s) on Original, selected only")
     try:
-        import importlib
-        addon = next(m for m in bpy.context.preferences.addons.keys()
-                     if m.split(".")[-1] == "MultiCamProject")
-        wf = importlib.import_module(f"{addon}.modules.remesh.workflow")
+        wf = _addon_module("modules.remesh.workflow")
         if wf.slim_scan(mesh):
             out.append("scan slimmed (normals per vertex, no UV selection)")
     except Exception as e:      # never fail the build over it: the add-on slims on load too
@@ -233,6 +251,9 @@ def build(plan):
         c.matrix_world = Matrix.LocRotScale(loc, rot, Vector((1, 1, 1)))
     Mn = np.array(M)
     res["height_m"] = round(float(np.percentile(verts @ Mn[2, :3] + Mn[2, 3], 99.5)), 2)
+
+    step(0.78, "Deleting the camera boxes")
+    res["camera_boxes"] = delete_camera_boxes(scene, mesh)
 
     step(0.80, "Collections and camera photos")
     objects, cameras = top_collection(scene, "OBJECTS"), top_collection(scene, "CAMERAS")

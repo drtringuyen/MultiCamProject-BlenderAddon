@@ -11,12 +11,13 @@ bl_info = {
 
 
 def register():
-    from . import properties, infos, panels, folders, view_keys, quality, project_setup, steps, thumbs, scan_import
+    from . import properties, infos, panels, folders, view_keys, quality, project_setup, steps, thumbs, scan_import, camera_boxes
     properties.register()
     steps.register()
     quality.register()
     project_setup.register()
     scan_import.register()
+    camera_boxes.register()
     infos.register()
     panels.register()
     folders.register()
@@ -31,13 +32,14 @@ def unregister():
     from . import module_manager
     module_manager.unload_all()
 
-    from . import properties, infos, panels, folders, view_keys, quality, project_setup, steps, thumbs, scan_import
+    from . import properties, infos, panels, folders, view_keys, quality, project_setup, steps, thumbs, scan_import, camera_boxes
     thumbs.unregister()
     steps.unregister()
     view_keys.unregister()
     folders.unregister()
     panels.unregister()
     infos.unregister()
+    camera_boxes.unregister()
     scan_import.unregister()
     project_setup.unregister()
     quality.unregister()
