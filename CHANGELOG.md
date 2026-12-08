@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Import Scan Folder (2026-12-08)
+
+- 01 Setup: Import Scan Folder takes a RealityCapture delivery (FBX with the mesh and every
+  camera, CSV, undistorted `00000.jpg` photos, in any sub-folders) and makes a ready main file
+  `ENV_<nn>_<Name>.blend` at the folder's root. A popup shows what was found and what moves first.
+- A background Blender sorts the files into 00.Scan/00.Photos and 00.Scan/01.FBX/fbx, imports,
+  checks the CSV against the cameras, levels the floor to Z=0, turns the object along X with the
+  cameras on -Y, applies a scale (mesh and cameras at scale 1), gives every camera its photo and
+  runs Project Setup (prefix PROP by default). The status bar shows progress; Esc stops, a new
+  run goes on from there. Then the file opens.
+- The scale is a guess: the 90th percentile of the camera heights is taken as 1.65 m (the
+  photographer's top row). 01 Setup shows it with Rescale (a value, or a measured vs shown
+  length), allowed until EXPORT has objects.
+
 ### Knife back on K, Surface Cut on Shift+K (2026-11-10)
 
 - Edit Mode: K is Blender's own Knife again; Surface Cut moves to Shift+K (in place of Blender's

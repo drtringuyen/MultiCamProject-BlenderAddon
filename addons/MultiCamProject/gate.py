@@ -85,6 +85,8 @@ def draw_start(layout, context):
     scene = context.scene
     if _work_window(scene):
         return
+    from . import scan_import
+    scan_import.draw(layout, context)       # [Import Scan Folder] + the scan's scale
     es = getattr(scene, "multicamproject_export", None)
     row = layout.row(align=True)
     row.scale_y = 1.3
