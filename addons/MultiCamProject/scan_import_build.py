@@ -154,6 +154,41 @@ def top_collection(scene, name):
     return col
 
 
+def light_file(mesh):
+    """The main file opens light (2026-12-08: a 15M-face scan was barely touchable): every
+    3D View in Solid (Material Preview loads each 8K scan texture and redraws the scan with
+    it), every Spreadsheet on the original mesh and the selection only (Evaluated, it reads
+    the whole evaluated mesh again on each change), and the scan without what it carries
+    for nothing (UV selection flags, custom normals the same on every corner - the add-on's
+    slim_scan). Returns report lines."""
+    out = []
+    shaded = sheets = 0
+    for screen in bpy.data.screens:
+        for area in screen.areas:
+            for space in area.spaces:
+                if space.type == 'VIEW_3D' and space.shading.type not in {'SOLID', 'WIREFRAME'}:
+                    space.shading.type = 'SOLID'
+                    shaded += 1
+                elif space.type == 'SPREADSHEET':
+                    space.object_eval_state = 'ORIGINAL'
+                    space.show_only_selected = True
+                    sheets += 1
+    if shaded:
+        out.append(f"{shaded} 3D View(s) to Solid")
+    if sheets:
+        out.append(f"{sheets} Spreadsheet(s) on Original, selected only")
+    try:
+        import importlib
+        addon = next(m for m in bpy.context.preferences.addons.keys()
+                     if m.split(".")[-1] == "MultiCamProject")
+        wf = importlib.import_module(f"{addon}.modules.remesh.workflow")
+        if wf.slim_scan(mesh):
+            out.append("scan slimmed (normals per vertex, no UV selection)")
+    except Exception as e:      # never fail the build over it: the add-on slims on load too
+        out.append(f"scan not slimmed: {e}")
+    return out
+
+
 def build(plan):
     t0 = time.time()
     res = {"blend": plan["blend"]}
@@ -233,6 +268,8 @@ def build(plan):
         dir_objects="//00.Scan/01.FBX/", dir_originals="//01.Bake/", dir_export="//Export/",
         dir_cameras="//00.Scan/00.Photos/", dir_override="//02.Overrides/")
     bpy.ops.file.make_paths_relative()
+    step(0.93, "Light view")
+    res["light"] = light_file(mesh)
     res["seconds"] = round(time.time() - t0)
     scene["multicamproject_scan_import"] = json.dumps(res)
     step(0.97, "Saving")

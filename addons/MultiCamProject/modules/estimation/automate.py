@@ -280,6 +280,7 @@ def _one(t, lines, size=None):
     from ..baking import jobs, naming
     from ..camera_project import core as cp, operators as cops
     from ..linking import core as lk, operators as lops
+    from ..remesh import workflow as wf
     context = bpy.context
     scene = context.scene
     obj = bpy.data.objects.get(t.row)
@@ -313,6 +314,8 @@ def _one(t, lines, size=None):
         row.auto_step = 'SKIP'      # done: the row (it followed the copy) is no pick any more
     steps.forget()
     if t.local:                     # Keep Local: no work file, it is worked on here
+        if t.step == 'REMESH':      # and so is its Decimate (window_copy left it out)
+            wf.decimate_here(context, target)
         return target.name
     yield jobs.Step(f"writing {target.name}")
     folders.make_dir(scene, 'ORIGINALS')
@@ -330,6 +333,8 @@ def _one(t, lines, size=None):
     steps.forget()
     if result:                  # the copy is made; no file: not linked to anything
         lk.cancel(target)
+        if t.step == 'REMESH':
+            wf.decimate_here(context, target)
         raise RuntimeError(f"'{target.name}' is made, but {result} - Send Out it by hand")
     return target.name
 
@@ -396,8 +401,7 @@ def keep_local(context, obj):
         out.append(f"received the work file's Send Back ({faces:,} faces)")
         out += notes
     out += _unlink(context.scene, obj)
-    if wf.decimate_in_window(obj):      # a Decimate that never came back: its GN show again
-        wf.set_gn(obj, True)
+    wf.decimate_here(context, obj)      # a Decimate that never came back: decided here
     steps.forget()
     return out
 

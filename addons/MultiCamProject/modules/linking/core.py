@@ -762,7 +762,7 @@ def take_incoming(scene):
             del obj[wf.APPLIED_KEY]
         dec = wf.ensure_stack(obj, applied_ok=False)
         if dec is not None:
-            dec.show_viewport = True
+            dec.show_viewport = wf.preview_ok(obj)
         wf.set_gn(obj, False)           # decided again first (decimate_pending)
     apply_color(scene, info.get("color"))   # an older window still on AgX
     scene[WORK_TAKEN_KEY] = info["time"]

@@ -12,6 +12,10 @@ def _repair():
         for obj in bpy.data.objects:    # undecided Decimates made before the decide-first
             if workflow.decimate_pending(obj):     # flow: their GN modifiers muted too
                 workflow.set_gn(obj, False)
+            elif workflow.decimate_in_window(obj):  # its window is gone: decided here
+                if workflow.decimate_here(bpy.context, obj, calculate=False) is not None:
+                    print(f"[MultiCamProject] {obj.name}: no work window - its Decimate "
+                          "is decided here (GN muted until Apply)")
     except Exception as e:  # never block loading
         print(f"[MultiCamProject] Remesh original repair skipped: {e}")
     return None

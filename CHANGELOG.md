@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### No full-size Remesh copy in the main file (2026-12-08)
+
+- A 0C Remesh copy whose Decimate was left to a work window that never comes (Automate's
+  Keep Local, a Send Out that failed, End Link, Keep Local) gets its Decimate in the main file,
+  as the window would: the Estimation's budget, GN muted, locked until Apply. Before, it stayed
+  the whole scan (15M faces) with its GN on, and the file was barely usable.
+- A file saved like that is fixed when it opens.
+- Above 2M faces a new Decimate starts with its preview off (the panel shows the ratio's
+  estimate): each preview evaluation of a scan takes minutes.
+- Import Scan Folder saves the new file in Solid view, with every Spreadsheet on the original
+  mesh and the selection only, and the scan slimmed.
+
 ### Import Scan Folder (2026-12-08)
 
 - 01 Setup: Import Scan Folder takes a RealityCapture delivery (FBX with the mesh and every

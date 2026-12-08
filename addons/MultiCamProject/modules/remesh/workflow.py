@@ -23,6 +23,9 @@ SNAP = "Snap to Source"
 VG_PROTECT = "vg_Protect"
 VG_SNAP = "vg_Snap"
 DECIMATE_RATIO = 0.05
+# above this the Decimate starts with its preview off: on a scan each evaluation is minutes
+# (2026-12-08: 15M faces, one Collapse 250 s - the main file was barely touchable)
+PREVIEW_MAX_FACES = 2_000_000
 # the v3 stack, replaced on load (the GN-Remesh group itself is the user's: never deleted)
 OLD_GN_REMESH = "GN-Remesh"
 OLD_DECIMATES = ("Decimate Overall", "Decimate Selective")
@@ -139,9 +142,15 @@ def ensure_stack(obj, applied_ok=True):
         dec.ratio = DECIMATE_RATIO if ratio is None else ratio
         dec.vertex_group = VG_PROTECT
         dec.invert_vertex_group = True      # weight 1 = protected = not decimated
-        dec.show_viewport = True    # the first decision after 0C (decimate_pending)
+        dec.show_viewport = preview_ok(obj)     # the first decision after 0C (decimate_pending)
     _move(obj, dec, 0)
     return dec
+
+
+def preview_ok(obj):
+    """The Decimate may show in the viewport: the mesh is small enough to evaluate it on
+    every change (above PREVIEW_MAX_FACES the panel shows the ratio's estimate instead)."""
+    return len(obj.data.polygons) <= PREVIEW_MAX_FACES
 
 
 APPLIED_KEY = "multicamproject_decimated"   # on the object: the Decimate was applied (03)
@@ -160,6 +169,47 @@ def decimate_pending(obj):
     return (obj is not None and obj.type == 'MESH' and not is_retopo(obj)
             and is_low_poly(obj) and decimate_modifier(obj) is not None
             and not obj.get(APPLIED_KEY))
+
+
+def _linked_out(obj):
+    """obj is sent out to a work window (it may still send its Decimate back)."""
+    try:
+        from ..linking import core as lk
+    except ImportError:
+        return False
+    return lk.out_record(obj) is not None
+
+
+def decimate_here(context, obj, calculate=True):
+    """A 0C copy whose Decimate was left to a work window that is not there (Automate's
+    Keep Local, a Send Out that failed, End Link, Keep Local, a window closed unsaved) gets
+    it here as the window does: the Estimation's budget, its GN muted - decimate_pending,
+    locked until Apply. Without this it stayed the whole scan with its GN on (2026-12-08:
+    15M faces in the main file). `calculate` False: no Calculate when the object has no
+    Estimation row (on load: the default ratio). Returns the Decimate, None when obj is
+    not such a copy."""
+    if not decimate_in_window(obj) or _linked_out(obj):
+        return None
+    try:
+        from ..linking import core as lk
+        if lk.is_work_window(context.scene):    # the window's build adds and fits it
+            return None
+    except ImportError:
+        pass
+    set_gn(obj, False)          # first: a Calculate below evaluates the scene
+    dec = ensure_stack(obj, applied_ok=False)
+    if dec is None:
+        return None
+    try:
+        from ..estimation import core as est
+        s = getattr(context.scene, "multicamproject_estimation", None)
+        target = (est.target_of(context, obj) if calculate
+                  else (getattr(est._row(s, obj), "budget", 0) if s is not None else 0))
+        est.fit_decimate(obj, target)
+    except ImportError:
+        pass
+    obj.update_tag()
+    return dec
 
 
 def set_gn(obj, on):

@@ -321,10 +321,9 @@ class MULTICAMPROJECT_OT_WorkCancel(bpy.types.Operator):
         obj = _target(context, self.object_name)
         if obj is not None:
             core.cancel(obj)
-            try:        # a 0C window copy whose Decimate never came back: its GN show again
+            try:        # a 0C window copy whose Decimate never came back: decided here
                 from ..remesh import workflow as wf
-                if wf.decimate_in_window(obj):
-                    wf.set_gn(obj, True)
+                wf.decimate_here(context, obj)
             except ImportError:
                 pass
         return {'FINISHED'}
@@ -650,6 +649,8 @@ class MULTICAMPROJECT_OT_WorkRemeshOut(bpy.types.Operator):
         try:
             core.send_out(context, copy, start=self.mode, save_as=path)
         except Exception as e:
+            if self.mode == 'REMESH':   # no window to decide it: the Decimate here
+                wf.decimate_here(context, copy)
             self.report({'ERROR'}, f"'{copy.name}' is made, but Send Out failed: {e}")
             return {'FINISHED'}
         self.report({'INFO'}, f"'{copy.name}' sent out: a work window is opening, saved as "
