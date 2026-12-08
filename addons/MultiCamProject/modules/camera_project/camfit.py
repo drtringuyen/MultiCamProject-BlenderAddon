@@ -2,8 +2,10 @@
 photo - solo, step, Numpad 0, Ctrl+Numpad 0, the outliner - that camera gets Sensor Fit
 Horizontal (the projection's frame: sensor_width is the photo's width; Auto puts it on the
 render's longer side) and the scene's resolution the photo's pixel size when its aspect is
-off (a resolution that already fits - Project from Sides - stays). A timer: entering
-camera view has no event of its own."""
+off (a resolution that already fits - Project from Sides - stays). In Local View the camera
+joins that view too: Blender draws a camera's background photo only when the camera itself is
+in the Local View (else the frame stays empty). A timer: entering camera view has no event
+of its own."""
 import bpy
 
 from . import core, imgsize
@@ -19,8 +21,9 @@ def _photo_size(img):
     return _dims[key]
 
 
-def viewed_cameras():
-    """[(scene, camera)] every 3D view looks through right now."""
+def viewed_cameras(spaces=False):
+    """[(scene, camera)] every 3D view looks through right now; `spaces`: (scene, camera,
+    area, space)."""
     out = []
     wm = bpy.context.window_manager
     for win in wm.windows if wm else ():
@@ -35,8 +38,18 @@ def viewed_cameras():
             local = space.local_view is not None or space.use_local_camera
             cam = space.camera if local and space.camera else scene.camera
             if cam is not None and cam.type == 'CAMERA':
-                out.append((scene, cam))
+                out.append((scene, cam, area, space) if spaces else (scene, cam))
     return out
+
+
+def show_in_local(cam, area, space):
+    """A camera with a photo, looked through in Local View, joins that Local View - its
+    photo is drawn only then. A display setting of the view: the file does not change."""
+    if space.local_view is None or core.cam_image(cam) is None:
+        return
+    if not cam.local_view_get(space):
+        cam.local_view_set(space, True)
+        area.tag_redraw()
 
 
 def fit(scene, cam):
@@ -68,8 +81,9 @@ def _busy():
 def _tick():
     try:
         if not _busy():
-            for scene, cam in viewed_cameras():
+            for scene, cam, area, space in viewed_cameras(spaces=True):
                 fit(scene, cam)
+                show_in_local(cam, area, space)
     except Exception as e:      # never stop the timer
         print(f"[MultiCamProject] camera fit: {e}")
     return INTERVAL
