@@ -3,7 +3,9 @@ imported): the work file prepared without a window, then sent back and saved.
 
 blender --background <work.blend> --python prepare_run.py -- <args.json>
 
-args.json: {"addon", "progress", "send_back"}. The progress file is rewritten at each step
+args.json: {"addon", "progress", "send_back", "finish"}. "finish": a work file prepared
+before (by a headless run) only gets its Bake Final - nothing cleared or resorted again.
+The progress file is rewritten at each step
 ({"step", "n", "of", "time"}), then once more at the end with "done": True and "ok" /
 "error" / "lines" - the main file's progress bar reads it."""
 import importlib
@@ -17,7 +19,7 @@ import bpy
 with open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8") as _f:
     args = json.load(_f)
 
-STEPS = 7       # Decimate, Smart UV, Resort, Clear, BAo_, Send Back, Save
+STEPS = 7       # Decimate, Smart UV, Resort, Clear, BAo_, Bake Final + Send Back, Save
 _n = [0]
 
 
@@ -44,21 +46,25 @@ def _run():
     scene = ctx.scene
     if not core.is_work_window(scene):
         raise RuntimeError("not a work file")
-    if scene.get(prepare.PREPARED_KEY):
-        return ["skipped: prepared already (opened and worked in)"], False
     obj = core.work_object(scene)
     if obj is None:
         raise RuntimeError("its object is gone")
+    finish = bool(scene.get(prepare.PREPARED_KEY))
+    if finish and not args.get("finish"):
+        return ["skipped: prepared already (opened and worked in)"], False
+    if finish:
+        _n[0] = 5           # the bar goes on at Bake Final
     for o in ctx.view_layer.objects:
         o.select_set(False)
     ctx.view_layer.objects.active = obj
     obj.select_set(True)
     scene[prepare.PREPARED_KEY] = True     # opening it later: nothing runs again
-    lines = prepare.prepare(ctx, obj, say=say)
+    lines = [] if finish else prepare.prepare(ctx, obj, say=say)
+    say("Bake Final: ALB_ + NOR_, lock")
+    lines += prepare.bake_final(ctx, obj)
     if args.get("send_back"):
-        say("Sending back to the main file")
-        faces = core.send_back(ctx)
-        lines.append(f"Sent back: {faces:,} faces")
+        faces = core.send_back(ctx)         # (Bake Final sent it already: the same again)
+        lines.append(f"Sent back Final: {faces:,} faces")
     say("Saving the work file")
     bpy.ops.wm.save_mainfile()
     return lines, True

@@ -92,6 +92,19 @@ def bake_bao(context, obj):
     return ["BAo_ baked" if bpy.app.background or context.window is None else "BAo_ baking"]
 
 
+def bake_final(context, obj):
+    """Bake Final (ALB_, NOR_, every outdated bake) and the lock - as the work window's Bake
+    + Send Back Final. Raises when it did not lock."""
+    d = obj.multicamproject_bake
+    if d.locked:
+        return ["Final already"]
+    with _override(context, obj):
+        bpy.ops.multicamproject.bake_final()
+    if not d.locked:
+        raise RuntimeError("Bake Final did not finish (not locked)")
+    return ["Baked Final + locked"]
+
+
 def run_once(context, scene):
     """The work window's object prepared, unless this file was before. Returns the lines
     (None: nothing to do)."""
@@ -152,17 +165,25 @@ def open_blend_files():
             for m in re.findall(r"\[([A-Za-z]:[\\/][^\]]+?\.blend)\]", out)}
 
 
+def is_final(obj):
+    return bool(obj.multicamproject_bake.locked)
+
+
 def why_not(obj, open_files=None):
-    """'' when obj's work file can be prepared headless now, else why not."""
+    """'' when obj's work file can be prepared headless now, else why not. A work file a
+    headless run prepared before gets its Bake Final (finish_only)."""
     from . import core
     rec = core.out_record(obj)
     if rec is None:
         return "Not linked to a work file"
+    if is_final(obj):
+        return "Final already"
     path = core.saved_window(obj)
     if not path:
         return "Its work file is not saved"
-    if core.new_send(obj, cached=True) is not None or rec.get("received"):
-        return "Sent back already"
+    if not is_prepared(obj) and (core.new_send(obj, cached=True) is not None
+                                 or rec.get("received")):
+        return "Sent back already (worked on in its window)"
     if open_files is not None and os.path.normcase(os.path.normpath(path)) in open_files:
         return "Open in a Blender - close it first"
     return ""
@@ -173,13 +194,13 @@ def candidates(scene, open_files=None):
     from . import core
     out = []
     for obj in core.linked_objects():
-        if obj.name not in scene.objects or is_prepared(obj):
+        if obj.name not in scene.objects or is_final(obj):
             continue
         out.append((obj, why_not(obj, open_files)))
     return out
 
 
-def start_headless(obj, send_back=True):
+def start_headless(obj, send_back=True, finish=False):
     """A background Blender opens obj's work file, prepares it, sends it back and saves it.
     Returns (process, progress file)."""
     import json
@@ -197,7 +218,7 @@ def start_headless(obj, send_back=True):
     except OSError:
         pass
     args = {"addon": __package__.rsplit(".modules", 1)[0], "progress": progress,
-            "send_back": send_back}
+            "send_back": send_back, "finish": finish}
     args_path = os.path.join(folder, ARGS_FILE)
     with open(args_path, "w", encoding="utf-8") as f:
         json.dump(args, f)
@@ -223,13 +244,15 @@ def read_progress(progress):
 
 
 def run_headless(obj, lines, send_back=True):
-    """The job part (a generator for jobs.start): obj's work file prepared by a background
-    Blender, its steps shown in the progress bar. Raises when it failed."""
+    """The job part (a generator for jobs.start): obj's work file prepared and baked Final by
+    a background Blender (its steps in the progress bar), then received here - Final and
+    locked, its textures in place. Raises when it failed."""
     import time
     from . import core
     from ..baking import jobs
     name = obj.name
-    proc, progress = start_headless(obj, send_back)
+    finish = is_prepared(obj)       # prepared before: only its Bake Final now
+    proc, progress = start_headless(obj, send_back, finish)
     t0 = time.perf_counter()
     while proc.poll() is None:
         if jobs.stop_requested():
@@ -247,12 +270,24 @@ def run_headless(obj, lines, send_back=True):
             f"{os.path.join(os.path.dirname(progress), RUN_LOG)}"
         raise RuntimeError(f"work file not prepared: {why}")
     obj = bpy.data.objects.get(name)
-    if obj is not None:
-        _mark_prepared(obj)
+    if obj is None:
+        raise RuntimeError("the object is gone")
+    _mark_prepared(obj)
     from ... import steps
     steps.forget()
     for line in info.get("lines", []):
         lines.append(('INFO', f"{name}: {line}"))
-    lines.append(('INFO', f"{name}: prepared in {int(time.perf_counter() - t0)} s"
-                  + (" - Receive it" if send_back and info.get("prepared") else "")))
-    return core.saved_window(obj) if obj is not None else ""
+    if send_back and info.get("prepared"):
+        yield jobs.Step(f"{name}: receiving")
+        if core.new_send(obj) is None:
+            raise RuntimeError("nothing was sent back")
+        faces, notes = core.receive(bpy.context, obj, 'REPLACE')
+        steps.forget()
+        for n in notes:
+            lines.append(('WARNING' if n.startswith(("missing", "NOT locked")) else 'INFO',
+                          f"{name}: {n}"))
+        if not is_final(obj):
+            raise RuntimeError("received, but not locked here")
+        lines.append(('INFO', f"{name}: received Final + locked ({faces:,} faces)"))
+    lines.append(('INFO', f"{name}: prepared in {int(time.perf_counter() - t0)} s"))
+    return core.saved_window(obj)

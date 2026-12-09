@@ -341,7 +341,7 @@ def _one(t, lines, size=None, prep=False):
         try:
             yield from prepare.run_headless(target, lines)
         except RuntimeError as e:   # the work file is there: prepared on its first open
-            lines.append(('WARNING', f"{target.name}: {e} - it prepares on its first open"))
+            lines.append(('WARNING', f"{target.name}: {e} - Prepare it again from the button"))
     return target.name
 
 
@@ -684,8 +684,8 @@ class MULTICAMPROJECT_OT_EstimationAutomate(bpy.types.Operator):
                         "(about 15-25 s each); Keep Local ones stay here", icon='INFO')
         s = _settings(context.scene)
         if s.auto_prepare:
-            hint.label(text="Prepare + Send Back: a few minutes more each (the Decimate of a "
-                            "big scan ~3 min, BAo_ ~1 min), all in the background")
+            hint.label(text="Prepare + Final: a few minutes more each (a big scan's Decimate "
+                            "~3 min, BAo_ + Bake Final ~2 min) - each comes back Final, locked")
         hint.label(text="Blender is locked meanwhile - Esc stops after the current object")
         after = self.layout.row(align=True)
         after.label(text="Then:")
@@ -723,9 +723,9 @@ class MULTICAMPROJECT_OT_EstimationAutomate(bpy.types.Operator):
 
 class MULTICAMPROJECT_OT_EstimationPrepare(bpy.types.Operator):
     """Prepare the work files nobody opened yet, one after another in a background Blender:
-    the Decimate applied, Smart UV, cameras resorted, projection cleared, BAo_ baked - then
-    each is sent back (Receive it here) and saved, so it opens instantly. Blender is locked
-    while it runs (Esc: stop)"""
+    the Decimate applied, Smart UV, cameras resorted, projection cleared, BAo_ and Bake Final
+    (ALB_, NOR_, locked) - then each is received here, Final and locked. One a headless run
+    prepared before only gets its Bake Final. Blender is locked while it runs (Esc: stop)"""
     bl_idname = "multicamproject.estimation_prepare"
     bl_label = "Prepare Work Files"
     bl_options = {'REGISTER'}
@@ -753,12 +753,13 @@ class MULTICAMPROJECT_OT_EstimationPrepare(bpy.types.Operator):
         for obj, why in prepare.candidates(context.scene, getattr(self, "_open", None)):
             line = col.row()
             line.label(text=obj.name, icon='ERROR' if why else 'CHECKMARK')
-            line.label(text=why or os.path.basename(lk.saved_window(obj)),
+            what = "Bake Final only" if prepare.is_prepared(obj) else "Prepare + Final"
+            line.label(text=why or f"{os.path.basename(lk.saved_window(obj))}: {what}",
                        icon='NONE' if why else 'FILE_BLEND')
         hint = self.layout.column(align=True)
         hint.active = False
-        hint.label(text="Decimate, Smart UV, Resort, Clear Projection, BAo_, Send Back, Save",
-                   icon='INFO')
+        hint.label(text="Decimate, Smart UV, Resort, Clear Projection, BAo_, Bake Final, Save "
+                        "- then received here, locked", icon='INFO')
         hint.label(text="A few minutes each (a big scan's Decimate ~3 min) - one at a time")
 
     def execute(self, context):
@@ -791,8 +792,8 @@ class MULTICAMPROJECT_OT_EstimationPrepare(bpy.types.Operator):
 
         def finish(result, error):
             ok = sum(1 for sev, t in lines if sev == 'INFO' and "prepared in" in t)
-            return lines + [('INFO', f"Prepared {ok} of {len(names)} work file(s) - "
-                                     "Receive them")]
+            return lines + [('INFO', f"Prepared {ok} of {len(names)} work file(s): "
+                                     "received, Final and locked")]
         return jobs.start(self, context, "Prepare Work Files", names, gen(), finish,
                           block=True)
 
