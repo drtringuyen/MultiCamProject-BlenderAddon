@@ -676,7 +676,9 @@ def revision(img):
 
 def _context(img):
     wm = bpy.context.window_manager
-    if not wm.windows:
+    # background Blender (the headless Prepare) lists the file's windows, but has no undo:
+    # image.invert's undo push crashed it (2026-12-09)
+    if bpy.app.background or not wm.windows:
         return None
     win = wm.windows[0]
     area = next((a for a in win.screen.areas if a.type == 'VIEW_3D'), win.screen.areas[0])

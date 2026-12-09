@@ -198,7 +198,7 @@ def task_of(context, name):
 FIX_ITEM = "Fix"           # the progress list's item of the Fix (export's own: "Write FBX")
 
 
-def run(ts, lines, fix=False, export=False, size=None):
+def run(ts, lines, fix=False, export=False, size=None, prep=False):
     """The job: each task in turn - `size` ('1024'-'8192') its objects' texture size -
     then (`fix`) the Fix of the objects kept here and (`export`) Fix + Export FBX (a
     generator for jobs.start)."""
@@ -210,7 +210,7 @@ def run(ts, lines, fix=False, export=False, size=None):
             return
         jobs.item_start(t.row)
         try:
-            name = yield from _one(t, lines, size)
+            name = yield from _one(t, lines, size, prep)
         except Exception as e:
             jobs.item_end(t.row, str(e))
             lines.append(('ERROR', f"{t.row}: {e}"))
@@ -275,7 +275,7 @@ def _export(lines):
     lines.extend(eops._export_finish((log, files, missing), None))
 
 
-def _one(t, lines, size=None):
+def _one(t, lines, size=None, prep=False):
     from ... import folders, steps
     from ..baking import jobs, naming
     from ..camera_project import core as cp, operators as cops
@@ -336,6 +336,12 @@ def _one(t, lines, size=None):
         if t.step == 'REMESH':
             wf.decimate_here(context, target)
         raise RuntimeError(f"'{target.name}' is made, but {result} - Send Out it by hand")
+    if prep:            # its work file ready (Decimate, UV, cameras, BAo_) and sent back
+        from ..linking import prepare
+        try:
+            yield from prepare.run_headless(target, lines)
+        except RuntimeError as e:   # the work file is there: prepared on its first open
+            lines.append(('WARNING', f"{target.name}: {e} - it prepares on its first open"))
     return target.name
 
 
@@ -676,14 +682,18 @@ class MULTICAMPROJECT_OT_EstimationAutomate(bpy.types.Operator):
         hint.active = False
         hint.label(text="One at a time: each work file is built by a background Blender "
                         "(about 15-25 s each); Keep Local ones stay here", icon='INFO')
-        hint.label(text="Blender is locked meanwhile - Esc stops after the current object")
         s = _settings(context.scene)
+        if s.auto_prepare:
+            hint.label(text="Prepare + Send Back: a few minutes more each (the Decimate of a "
+                            "big scan ~3 min, BAo_ ~1 min), all in the background")
+        hint.label(text="Blender is locked meanwhile - Esc stops after the current object")
         after = self.layout.row(align=True)
         after.label(text="Then:")
         size = after.row(align=True)
         size.ui_units_x = 3
         size.prop(s, "auto_resolution", text="")
         after.prop(s, "auto_fix", toggle=True, icon='MODIFIER')
+        after.prop(s, "auto_prepare", toggle=True, icon='SHADERFX')
         after.prop(s, "auto_export", toggle=True, icon='EXPORT')
 
     def execute(self, context):
@@ -699,6 +709,7 @@ class MULTICAMPROJECT_OT_EstimationAutomate(bpy.types.Operator):
         s = _settings(context.scene)
         fix, export = s.auto_fix, s.auto_export
         size = s.auto_resolution
+        prep = s.auto_prepare and any(not t.local for t in ts)
 
         def finish(result, error):
             ok = sum(1 for sev, t in lines if sev == 'INFO' and t.endswith(
@@ -706,8 +717,84 @@ class MULTICAMPROJECT_OT_EstimationAutomate(bpy.types.Operator):
             return lines + [('INFO', f"Automate: {ok} of {len(ts)} object(s) done")]
         from ..export import operators as eops
         names = [t.row for t in ts] + [FIX_ITEM] * fix + [eops.FBX_ITEM] * export
-        return jobs.start(self, context, "Automate", names, run(ts, lines, fix, export, size),
+        return jobs.start(self, context, "Automate", names, run(ts, lines, fix, export, size, prep),
                           finish, block=True)
+
+
+class MULTICAMPROJECT_OT_EstimationPrepare(bpy.types.Operator):
+    """Prepare the work files nobody opened yet, one after another in a background Blender:
+    the Decimate applied, Smart UV, cameras resorted, projection cleared, BAo_ baked - then
+    each is sent back (Receive it here) and saved, so it opens instantly. Blender is locked
+    while it runs (Esc: stop)"""
+    bl_idname = "multicamproject.estimation_prepare"
+    bl_label = "Prepare Work Files"
+    bl_options = {'REGISTER'}
+
+    @classmethod
+    def poll(cls, context):
+        from ..baking import jobs
+        if context.mode != 'OBJECT':
+            cls.poll_message_set("Object Mode only")
+            return False
+        return not jobs.busy()
+
+    def invoke(self, context, event):
+        from ..linking import prepare
+        self._open = prepare.open_blend_files()
+        if not prepare.candidates(context.scene, self._open):
+            self.report({'INFO'}, "No work file waits to be prepared")
+            return {'CANCELLED'}
+        return context.window_manager.invoke_props_dialog(
+            self, width=520, title="Prepare work files", confirm_text="Prepare")
+
+    def draw(self, context):
+        from ..linking import core as lk, prepare
+        col = self.layout.column(align=True)
+        for obj, why in prepare.candidates(context.scene, getattr(self, "_open", None)):
+            line = col.row()
+            line.label(text=obj.name, icon='ERROR' if why else 'CHECKMARK')
+            line.label(text=why or os.path.basename(lk.saved_window(obj)),
+                       icon='NONE' if why else 'FILE_BLEND')
+        hint = self.layout.column(align=True)
+        hint.active = False
+        hint.label(text="Decimate, Smart UV, Resort, Clear Projection, BAo_, Send Back, Save",
+                   icon='INFO')
+        hint.label(text="A few minutes each (a big scan's Decimate ~3 min) - one at a time")
+
+    def execute(self, context):
+        from ..baking import jobs
+        from ..linking import prepare
+        objs = [o for o, why in prepare.candidates(context.scene, prepare.open_blend_files())
+                if not why]
+        if not objs:
+            self.report({'WARNING'}, "No work file can be prepared now")
+            return {'CANCELLED'}
+        names = [o.name for o in objs]
+        lines = []
+
+        def gen():
+            for name in names:
+                if jobs.stop_requested():
+                    jobs.skip_rest()
+                    return
+                jobs.item_start(name)
+                obj = bpy.data.objects.get(name)
+                try:
+                    if obj is None:
+                        raise RuntimeError("the object is gone")
+                    yield from prepare.run_headless(obj, lines)
+                except Exception as e:
+                    jobs.item_end(name, str(e))
+                    lines.append(('ERROR', f"{name}: {e}"))
+                    continue
+                jobs.item_end(name)
+
+        def finish(result, error):
+            ok = sum(1 for sev, t in lines if sev == 'INFO' and "prepared in" in t)
+            return lines + [('INFO', f"Prepared {ok} of {len(names)} work file(s) - "
+                                     "Receive them")]
+        return jobs.start(self, context, "Prepare Work Files", names, gen(), finish,
+                          block=True)
 
 
 class MULTICAMPROJECT_OT_EstimationStartOver(bpy.types.Operator):
@@ -836,10 +923,17 @@ def draw_button(layout, context):
     sub.operator(MULTICAMPROJECT_OT_EstimationAutomate.bl_idname,
                  text=f"Automate Plan & Split Files ({n})" if n
                  else "Automate Plan & Split Files", icon='PLAY')
+    from ..linking import prepare
+    waiting = [o for o, why in prepare.candidates(context.scene) if not why]
+    sub = layout.row(align=True)
+    sub.enabled = bool(waiting) and not jobs.busy()
+    sub.operator(MULTICAMPROJECT_OT_EstimationPrepare.bl_idname,
+                 text=f"Prepare ({len(waiting)})" if waiting else "Prepare", icon='SHADERFX')
 
 CLASSES = (MULTICAMPROJECT_OT_EstimationAutoPick, MULTICAMPROJECT_OT_EstimationFromActive,
            MULTICAMPROJECT_OT_EstimationAutoMatch,
-           MULTICAMPROJECT_OT_EstimationAutomate, MULTICAMPROJECT_OT_EstimationStartOver,
+           MULTICAMPROJECT_OT_EstimationAutomate, MULTICAMPROJECT_OT_EstimationPrepare,
+           MULTICAMPROJECT_OT_EstimationStartOver,
            MULTICAMPROJECT_OT_EstimationKeepLocal)
 
 

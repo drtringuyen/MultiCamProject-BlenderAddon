@@ -109,6 +109,11 @@ class MULTICAMPROJECT_EstimationSettings(bpy.types.PropertyGroup):
         name="Export FBX", default=True,
         description="Then Fix + Export FBX, as the Export button (objects linked to a work "
                     "file are not fixed or baked here)")
+    auto_prepare: BoolProperty(
+        name="Prepare + Send Back", default=True,
+        description="Then a background Blender prepares each new work file: Decimate "
+                    "applied, Smart UV, cameras resorted, projection cleared, BAo_ baked - "
+                    "and sends it back (Receive it here). Opening it later is instant")
     auto_resolution: EnumProperty(
         name="Textures", default='8192',
         items=(('1024', "1K", "Every object Automate makes bakes at 1024 x 1024"),
