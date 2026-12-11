@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Project Pin Border (2026-12-11)
+
+- U menu (U, then P) and 03. Mesh Editing: projects the seam islands of the selected faces from the view
+  (nothing selected: all), pins their borders there, and unwraps the inside between the pins
+  (Angle Based, then Minimize Stretch; Relax in the redo panel sets how long).
+- The projection is scaled to fit 0-1, always without perspective. It refuses to write over the
+  scan's own UV map while the mesh has a uv_normal.
+
 ### Seams and UVs survive Ctrl+Z after the Decimate Brush (2026-12-11)
 
 - Blender 5.2.2 loses every seam, UV map, color and face set when Ctrl+Z steps back past the

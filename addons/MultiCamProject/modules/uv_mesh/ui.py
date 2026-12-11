@@ -4,14 +4,18 @@ from . import tube
 
 
 def draw_row(layout, context):
-    """03's uvMesh row: [uvTube] [uvExtrude] [Boundary Extrude] [Close Hole] - each greyed out
-    until Edit Mode has the right selection (edges / faces)."""
-    row = layout.row(align=True)
+    """03's uvMesh row: [uvTube] [uvExtrude] [Boundary Extrude] [Close Hole], and under it
+    [Project Pin Border] - each greyed out until Edit Mode has the right selection."""
+    col = layout.column(align=True)
+    row = col.row(align=True)
     row.scale_y = 1.25
     row.operator("multicamproject.uv_tube", text="uvTube", icon='MOD_SCREW')
     row.operator("multicamproject.uv_extrude", text="uvExtrude", icon='FACESEL')
     row.operator("multicamproject.boundary_extrude", text="Boundary Extrude", icon='EDGESEL')
     row.operator("multicamproject.close_hole", text="Close Hole", icon='MOD_TRIANGULATE')
+    row = col.row(align=True)
+    row.operator_context = 'INVOKE_REGION_WIN'
+    row.operator("multicamproject.project_pin_border", icon='PINNED')
 
 
 class MULTICAMPROJECT_PT_uv_tube(bpy.types.Panel):
