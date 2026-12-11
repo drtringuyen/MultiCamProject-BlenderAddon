@@ -348,7 +348,7 @@ class MULTICAMPROJECT_PT_Baking(bpy.types.Panel):
             if d.alb_image is None or not module_manager.is_loaded("image_editor"):
                 return
             from ..image_editor import sources
-            if d.locked and d.alb_mode != 'LOAD':
+            if d.locked and d.alb_mode != 'LOAD' and not sources.tiled(obj):
                 op = left.operator("multicamproject.inpaint_load", text="", icon='ANCHOR_CENTER',
                                    depress=sources.has_inpaint(sources.Source('ALB', obj)))
                 op.kind, op.owner, op.final = 'ALB', obj.name, True

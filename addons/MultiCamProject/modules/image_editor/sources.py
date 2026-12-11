@@ -28,6 +28,14 @@ def _tile(src):
         return None
     t = getattr(src.owner, "multicamproject_tiles", None)
     return t.tiles[src.tile] if t is not None and src.tile < len(t.tiles) else None
+
+
+def tiled(obj):
+    """Texture Tiles is on: the object is inpainted on its tiles' ALB_ only."""
+    t = getattr(obj, "multicamproject_tiles", None)
+    return t is not None and t.enabled and len(t.tiles) > 0
+
+
 KINDS = {'ALB': "ALB_", 'BAO': "BAo_", 'BG': "Camera BG"}
 
 
@@ -144,14 +152,18 @@ def classify(img):
 
 
 def object_sources(obj):
-    """The sources of a mesh: ALB_, BAo_ (when baked), then its slot cameras' photos."""
+    """The sources of a mesh: ALB_, BAo_ (when baked) - with Texture Tiles each tile's ALB_
+    instead - then its slot cameras' photos."""
     out = []
     d = getattr(obj, "multicamproject_bake", None)
     if d is None or obj.type != 'MESH':
         return out
-    if d.alb_image is not None:
+    if tiled(obj):
+        out += [Source('ALB', obj, k) for k, x in enumerate(obj.multicamproject_tiles.tiles)
+                if x.alb_image is not None]
+    elif d.alb_image is not None:
         out.append(Source('ALB', obj))
-    if d.ba_image is not None:
+    if d.ba_image is not None and not tiled(obj):
         out.append(Source('BAO', obj))
     cam = getattr(obj, "multicamproject_cam", None)
     if cam is not None and cam.is_setup:
@@ -233,33 +245,26 @@ def _image_on(path, name, colorspace, skip=None):
     return img
 
 
-def save(src, scene, image, fresh=False):
+def save(src, scene, image):
     """`image` (pixels set) written as the source's _inpaint file; the materials take it.
     Returns the _inpaint image."""
     import numpy as np
     w, h = image.size
     px = np.empty(w * h * 4, np.float32)
     image.pixels.foreach_get(px)
-    return save_pixels(src, scene, px.reshape(h, w, 4), skip=image, fresh=fresh)
+    return save_pixels(src, scene, px.reshape(h, w, 4), skip=image)
 
 
-def save_pixels(src, scene, px, skip=None, fresh=False):
+def save_pixels(src, scene, px, skip=None):
     """`px` ((h, w, >=3) floats as stored, rows bottom-up) written as the source's _inpaint
     PNG - by pngio's parallel writer (an 8K texture in ~0.5 s, Blender's save takes ~2 s) -
-    and the materials take it. `fresh`: `px` is the original. Returns the _inpaint image."""
+    and the materials take it. Returns the _inpaint image."""
     from ..baking import owned
     from ..baking.normal import pngio
     path = inpaint_path(src, scene)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    orig = original(src)
-    if src.kind != 'BG':
-        from ..baking import tiles_bake, tiles_inpaint
-        if tiles_bake.is_on(src.owner):     # the pixels the Texture Tiles take over
-            try:
-                tiles_inpaint.note_save(path, px, _common().image_file(orig), fresh)
-            except Exception as e:          # the inpaint itself is never lost to this
-                print(f"[MultiCamProject] Inpaint mask: {e}")
     pngio.write_rgb8(path, px)
+    orig = original(src)
     img = _image_on(path, inpaint_name(src),
                     orig.colorspace_settings.name if orig is not None else 'sRGB', skip=skip)
     _point(src, img)
@@ -278,7 +283,7 @@ def reload(src, scene):
     tmp = bpy.data.images.load(path, check_existing=False)
     try:
         tmp.pixels[0]           # decoded before it is written in another format
-        return save(src, scene, tmp, fresh=True)
+        return save(src, scene, tmp)
     finally:
         bpy.data.images.remove(tmp)
 
@@ -293,11 +298,6 @@ def remove(src, scene):
         bpy.data.images.remove(img)
     if path:
         fixes.to_recycle_bin([path])
-        if src.kind != 'BG':
-            from ..baking import tiles_inpaint
-            mask = tiles_inpaint.mask_path(path)
-            if os.path.isfile(mask):
-                fixes.to_recycle_bin([mask])
     relink(src, scene)
 
 
@@ -335,6 +335,9 @@ def draw_button(layout, kind, owner):
     if kind == 'ALB' and d is not None and getattr(d, "alb_mode", 'BAKE') == 'LOAD':
         layout = layout.row(align=True)     # loaded from 02.Overrides: edit that file itself
         layout.enabled = False
+    elif kind in {'ALB', 'BAO'} and tiled(owner):
+        layout = layout.row(align=True)     # Texture Tiles: the tiles' ALB_ rows
+        layout.enabled = False
     op = layout.operator("multicamproject.inpaint_load", text="", icon='ANCHOR_CENTER',
                          depress=has_inpaint(Source(kind, owner)))
     op.kind, op.owner = kind, owner.name
@@ -344,3 +347,16 @@ def draw_ready(obj):
     """The Inpaint buttons show once the object's BAo_ is baked (03 done)."""
     from ... import module_manager, steps
     return module_manager.is_loaded("image_editor") and steps.bao_fresh(obj)
+
+
+def draw_tile_button(layout, src):
+    """[Inpaint] [Undo] of a tile's ALB_ (06): in place, the file before it in _previous."""
+    from ..baking import alb_history
+    obj = src.owner
+    row = layout.row(align=True)
+    row.enabled = not obj.multicamproject_bake.locked
+    op = row.operator("multicamproject.inpaint_load", text="", icon='ANCHOR_CENTER')
+    op.kind, op.owner, op.direct, op.tile = 'ALB', obj.name, True, src.tile
+    u = row.row(align=True)
+    u.enabled = bool(alb_history.count(obj))
+    u.operator("multicamproject.alb_undo", text="", icon='LOOP_BACK').object_name = obj.name

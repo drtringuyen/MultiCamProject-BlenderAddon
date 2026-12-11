@@ -424,6 +424,8 @@ def locked(src):
     except the ALB_ an Inpaint Final opens (the final texture, before its NOR_)."""
     if src is None or src.kind == 'BG':
         return ""
+    if sources.tiled(src.owner) and getattr(src, "tile", -1) < 0:
+        return "Texture Tiles: bake, then inpaint the tiles' ALB_ (06)"
     if src.kind == 'ALB' and _final and _final == src.owner.name:
         return ""
     d = getattr(src.owner, "multicamproject_bake", None)

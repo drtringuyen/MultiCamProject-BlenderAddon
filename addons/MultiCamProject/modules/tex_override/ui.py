@@ -36,7 +36,8 @@ def _draw_edit(row, obj, kind, img):
             sub.label(text="", icon='BLANK1')
         row.separator(factor=0.5)
         return
-    sub.enabled = not obj.multicamproject_bake.locked
+    from ..image_editor import sources
+    sub.enabled = not obj.multicamproject_bake.locked and not sources.tiled(obj)
     op = sub.operator("multicamproject.inpaint_load", text="", icon='ANCHOR_CENTER')
     op.kind, op.owner, op.direct = 'ALB', obj.name, True
     u = sub.row(align=True)

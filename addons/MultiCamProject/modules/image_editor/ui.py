@@ -313,7 +313,9 @@ class MULTICAMPROJECT_PT_Inpainting(bpy.types.Panel):
         col = layout.column(align=True)
         for src in sources.object_sources(obj):
             done = sources.has_inpaint(src)
-            name = (f"{sources.KINDS[src.kind]}" if src.kind != 'BG'
+            x = sources._tile(src)
+            name = (f"ALB_ {x.name}" if x is not None
+                    else f"{sources.KINDS[src.kind]}" if src.kind != 'BG'
                     else f"BG {src.owner.name}")
             split = col.split(factor=0.3, align=True)
             split.label(text=name + ("  ·  inpainted" if done else ""),
@@ -321,7 +323,10 @@ class MULTICAMPROJECT_PT_Inpainting(bpy.types.Panel):
                                     'CHECKMARK' if done else 'IMAGE_DATA'))
             row = split.row(align=True)
             _draw_file(row, src)
-            sources.draw_button(row, src.kind, src.owner)
+            if x is not None:
+                sources.draw_tile_button(row, src)
+            else:
+                sources.draw_button(row, src.kind, src.owner)
             if sources.inpaint_image(src) is not None:
                 for op_id, icon in (("multicamproject.inpaint_reload", 'FILE_REFRESH'),
                                     ("multicamproject.inpaint_remove", 'TRASH')):
@@ -329,7 +334,13 @@ class MULTICAMPROJECT_PT_Inpainting(bpy.types.Panel):
                     op.kind, op.owner = src.kind, src.owner.name
         hint = layout.column(align=True)
         hint.active = False
-        hint.label(text="BG / BAo_ inpainted: 05 bakes again · ALB_: 07 again", icon='INFO')
+        if sources.tiled(obj):
+            hint.label(text="Texture Tiles: bake everything (05), then inpaint each tile's ALB_",
+                       icon='INFO')
+            hint.label(text="BG inpainted: the tiles bake again · a tile's ALB_: 07 again",
+                       icon='BLANK1')
+        else:
+            hint.label(text="BG / BAo_ inpainted: 05 bakes again · ALB_: 07 again", icon='INFO')
 
 
 def register():

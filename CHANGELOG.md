@@ -2,11 +2,13 @@
 
 ## Unreleased
 
-### Texture Tiles: inpainting on uv_normal reaches the tiles (2026-12-11)
+### Texture Tiles: inpaint on the tiles only (2026-12-11)
 
-- BAo_ and ALB_ inpainted in 06 (uv_normal) are carried onto each tile's ALB_ through uv_final
-  when it bakes - only the inpainted pixels, the rest keeps the tile's own detail. Saving an
-  inpaint makes the tiles outdated. Inpainting ALB_ in place (07 / a tile's row) is not carried.
+- With Texture Tiles on, 06 lists each tile's ALB_ (Inpaint + Undo) instead of the uv_normal
+  ALB_ / BAo_, which can no longer be inpainted: bake everything to the tiles, then paint there.
+  Camera photos stay. The copying of uv_normal inpaints onto the tiles (same day) is gone again.
+- A tile's ALB_ inpainted since its bake is kept in _previous when the tile bakes again (Undo
+  brings it back).
 
 ### Work window: refetch the budget, tiles in Viewport Overlays (2026-12-11)
 
