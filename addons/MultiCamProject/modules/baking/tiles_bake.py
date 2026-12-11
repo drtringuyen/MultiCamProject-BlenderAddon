@@ -11,6 +11,8 @@ Per tile k:
                     uv_final, the other tiles' faces deleted from the copy). MCP_'s BAo_ node
                     reads BAo_k through the shifted UV for that moment; the photos keep their
                     own UVs, CMX / MSK keep uv_normal. Original route: a copy of BAo_k.
+                    What 06 inpainted on uv_normal (BAo_, ALB_) comes along
+                    (tiles_inpaint.py).
   NOR_<obj>_<tile>  high-pass of ALB_k.
 Every tile has its own names: the object's ALB_ / NOR_ (uv_normal, the Baked view) stay
 next to them and are baked as before. A tile on Load (alb_mode / nor_mode) points at
@@ -23,7 +25,7 @@ import bmesh
 import bpy
 import numpy as np
 
-from . import common, engine, fingerprint, jobs
+from . import common, engine, fingerprint, jobs, tiles_inpaint
 
 TILE_UV = "MCP_TILE_UV"         # uv_final - (k, 0): the tile in 0-1
 
@@ -100,7 +102,7 @@ def ba_stamp(obj, k, scene):
 def alb_stamp(obj, k, scene):
     from . import route
     return repr([fingerprint.compute(obj), _tile_hash(obj, k), route.get(obj),
-                 common.resolution(obj, scene)])
+                 common.resolution(obj, scene), *tiles_inpaint.stamp(obj)])
 
 
 def nor_stamp(obj, k, scene, alb):
@@ -339,15 +341,37 @@ def _save_png(scene, tmp, name, current):
     return img
 
 
-def _bake_alb(context, obj, k, size, ba_img):
+def _bake_alb(context, obj, k, size, ba_img, carry):
     from . import route
     scene = context.scene
     x = _tiles().tiles_of(obj).tiles[k]
     _ba, alb_name, _nor = names(obj, k)
     r = route.get(obj)
-    if r == route.ORIGINAL:
+    if carry.kinds:
+        yield jobs.Step(f"Tile {x.name}: what was inpainted on uv_normal")
+    ba_tmp = carry.inpainted_copy('BAO', k, ba_img) if ba_img is not None else None
+    if r == route.ORIGINAL and 'ALB' not in carry.kinds and ba_tmp is None:
         yield jobs.Step(f"Tile {x.name}: copying its BAo_ to {alb_name}")
         img = engine.copy_file(scene, ba_img, alb_name, x.alb_image)
+    elif r == route.ORIGINAL:
+        tmp = ba_tmp or bpy.data.images.load(common.image_file(ba_img), check_existing=False)
+        try:
+            w, h = tmp.size
+            px = np.empty(w * h * 4, np.float32)
+            tmp.pixels.foreach_get(px)
+            px = px.reshape(h, w, 4)
+            if w == h:
+                carry.apply('ALB', k, px)
+            yield jobs.Step(f"Tile {x.name}: writing {alb_name}")
+            path = common.texture_path(scene, alb_name)
+            engine._check_length(path)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            from .normal import pngio
+            pngio.write_rgb8(path, px)
+            del px
+            img = engine.copy_path(scene, path, alb_name, x.alb_image)
+        finally:
+            bpy.data.images.remove(tmp)
     else:
         tmp = bpy.data.images.new(engine.TMP_IMAGE, size, size, alpha=False, float_buffer=False)
         tmp.colorspace_settings.name = 'sRGB'
@@ -356,16 +380,19 @@ def _bake_alb(context, obj, k, size, ba_img):
             yield jobs.Step(f"Tile {x.name}: EEVEE render ({r.title()})")
             from ..camera_project import core as cp
             cp.ensure_material(obj)         # before the swap: its check would undo it
-            with _mcp_reads(obj, ba_img if view is None else None):
+            with _mcp_reads(obj, (ba_tmp or ba_img) if view is None else None):
                 px = yield from engine._render_albedo(context, obj, size, route_view=view,
                                                       prepare=_tile_prepare(obj, k),
                                                       flat_uv=TILE_UV, ensure=False)
+            carry.apply('ALB', k, px)
             tmp.pixels.foreach_set(px.ravel())
             del px
             yield jobs.Step(f"Tile {x.name}: writing {alb_name}")
             img = _save_png(scene, tmp, alb_name, x.alb_image)
         finally:
             bpy.data.images.remove(tmp)
+            if ba_tmp is not None:
+                bpy.data.images.remove(ba_tmp)
     x.alb_image = img
     x.alb_stamp = alb_stamp(obj, k, scene)
     return img
@@ -431,6 +458,7 @@ def bake_steps(context, obj, albedo=True, normal=True, force=False):
     t = tt.tiles_of(obj)
     ft, _over = tt.face_tiles(obj)
     done = []
+    carry = tiles_inpaint.Carry(obj, scene)     # 06's inpaints on uv_normal
     for k, x in enumerate(t.tiles):
         if not (ft == k).any():
             continue
@@ -451,7 +479,7 @@ def bake_steps(context, obj, albedo=True, normal=True, force=False):
                                   or x.ba_stamp != ba_stamp(obj, k, scene)):
                 ba = yield from _bake_ba(context, obj, k, size)
                 made.append("BAo_")
-            yield from _bake_alb(context, obj, k, size, ba)
+            yield from _bake_alb(context, obj, k, size, ba, carry)
             made.append("ALB_")
         alb = x.alb_image
         if nor_load:

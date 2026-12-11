@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Texture Tiles: inpainting on uv_normal reaches the tiles (2026-12-11)
+
+- BAo_ and ALB_ inpainted in 06 (uv_normal) are carried onto each tile's ALB_ through uv_final
+  when it bakes - only the inpainted pixels, the rest keeps the tile's own detail. Saving an
+  inpaint makes the tiles outdated. Inpainting ALB_ in place (07 / a tile's row) is not carried.
+
 ### Work window: refetch the budget, tiles in Viewport Overlays (2026-12-11)
 
 - A refresh button beside Send Back (and in Polycount Estimation) reads the object's triangle

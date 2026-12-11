@@ -233,26 +233,33 @@ def _image_on(path, name, colorspace, skip=None):
     return img
 
 
-def save(src, scene, image):
+def save(src, scene, image, fresh=False):
     """`image` (pixels set) written as the source's _inpaint file; the materials take it.
     Returns the _inpaint image."""
     import numpy as np
     w, h = image.size
     px = np.empty(w * h * 4, np.float32)
     image.pixels.foreach_get(px)
-    return save_pixels(src, scene, px.reshape(h, w, 4), skip=image)
+    return save_pixels(src, scene, px.reshape(h, w, 4), skip=image, fresh=fresh)
 
 
-def save_pixels(src, scene, px, skip=None):
+def save_pixels(src, scene, px, skip=None, fresh=False):
     """`px` ((h, w, >=3) floats as stored, rows bottom-up) written as the source's _inpaint
     PNG - by pngio's parallel writer (an 8K texture in ~0.5 s, Blender's save takes ~2 s) -
-    and the materials take it. Returns the _inpaint image."""
+    and the materials take it. `fresh`: `px` is the original. Returns the _inpaint image."""
     from ..baking import owned
     from ..baking.normal import pngio
     path = inpaint_path(src, scene)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    pngio.write_rgb8(path, px)
     orig = original(src)
+    if src.kind != 'BG':
+        from ..baking import tiles_bake, tiles_inpaint
+        if tiles_bake.is_on(src.owner):     # the pixels the Texture Tiles take over
+            try:
+                tiles_inpaint.note_save(path, px, _common().image_file(orig), fresh)
+            except Exception as e:          # the inpaint itself is never lost to this
+                print(f"[MultiCamProject] Inpaint mask: {e}")
+    pngio.write_rgb8(path, px)
     img = _image_on(path, inpaint_name(src),
                     orig.colorspace_settings.name if orig is not None else 'sRGB', skip=skip)
     _point(src, img)
@@ -271,7 +278,7 @@ def reload(src, scene):
     tmp = bpy.data.images.load(path, check_existing=False)
     try:
         tmp.pixels[0]           # decoded before it is written in another format
-        return save(src, scene, tmp)
+        return save(src, scene, tmp, fresh=True)
     finally:
         bpy.data.images.remove(tmp)
 
@@ -286,6 +293,11 @@ def remove(src, scene):
         bpy.data.images.remove(img)
     if path:
         fixes.to_recycle_bin([path])
+        if src.kind != 'BG':
+            from ..baking import tiles_inpaint
+            mask = tiles_inpaint.mask_path(path)
+            if os.path.isfile(mask):
+                fixes.to_recycle_bin([mask])
     relink(src, scene)
 
 
