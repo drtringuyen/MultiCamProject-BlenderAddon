@@ -302,18 +302,23 @@ def _draw_window(layout, context):
     from ..linking import core as lk
     target = context.scene.get(core.TARGET_KEY, 0)
     obj = lk.work_object(context.scene)
+    from . import refetch
     if not target or obj is None:
-        layout.label(text="No budget: not in the main file's OBJECTS, or sent out before "
-                          "the Estimation", icon='INFO')
+        row = layout.row()
+        row.label(text="No budget: not in the main file's OBJECTS, or sent out before "
+                       "the Estimation", icon='INFO')
+        refetch.draw(row)
         return
     now = core.tris_now(context, obj)
     row = layout.row()
-    row.alert = now > target
-    row.label(text=f"{core.short(now)} / {core.short(target)} tris "
-                   f"({now / target * 100:.0f}% of the budget)", icon='MOD_DECIM')
+    text = row.row()
+    text.alert = now > target
+    text.label(text=f"{core.short(now)} / {core.short(target)} tris "
+                    f"({now / target * 100:.0f}% of the budget)", icon='MOD_DECIM')
+    refetch.draw(row)
     hint = layout.row()
     hint.active = False
-    hint.label(text="Budget from the main file's Estimation · the Decimate opened at it",
+    hint.label(text="Budget from the main file's Estimation · refresh reads it again",
                icon='INFO')
 
 

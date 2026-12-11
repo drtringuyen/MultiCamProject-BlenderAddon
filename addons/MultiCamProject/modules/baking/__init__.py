@@ -62,6 +62,8 @@ def _migrate():
         from . import fingerprint, migrate_route
         migrate_route.migrate()
         fingerprint.migrate_paths()
+        from . import tiles_view
+        tiles_view.upgrade()
     except Exception as e:  # never block addon startup or a file load
         print(f"[MultiCamProject] Baking migration skipped: {e}")
     return None

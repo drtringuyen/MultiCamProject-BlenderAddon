@@ -168,7 +168,7 @@ def problem(obj):
     if off:
         return (f"{sum(off.values())} faces of uv_final not on their tile ("
                 + ", ".join(t.tiles[k].name for k in sorted(off) if k < len(t.tiles))
-                + ") - Unwrap the tile or move them")
+                + ") - Arrange UV on Tiles or move them")
     return ""
 
 

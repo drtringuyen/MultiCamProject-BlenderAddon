@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Work window: refetch the budget, tiles in Viewport Overlays (2026-12-11)
+
+- A refresh button beside Send Back (and in Polycount Estimation) reads the object's triangle
+  budget again from the main file - from its autosave when that is newer, so a Calculate there
+  counts before it is saved.
+- Viewport Overlays > Guides has one Texture Tile switch (3D View and UV Editor together, also in
+  the Texture Tiles box) when the active object uses tiles; the tint hides with the overlays.
+- "Work window: ... of" shows the main file's name again.
+
+### Texture Tiles: Arrange UV on Tiles keeps the uv_normal shapes (2026-12-11)
+
+- Unwrap All Tiles is now Arrange UV on Tiles (and the button on each tile): instead of unwrapping
+  again it takes the islands of uv_normal in exactly their shape and packs them onto the tile
+  of their split part. They are only moved, turned by 90 degrees where that gains room, and
+  scaled by one amount per tile.
+- Work on uv_normal: the UV Editor shows uv_normal in Object Mode too. In the Baked Tiles view
+  it showed the tiles' layout on top of itself.
+
 ### Split Parts: one part per face, and the Tile dropdown (2026-12-11)
 
 - Assigning faces to a split part takes them out of every other part: the last one wins.

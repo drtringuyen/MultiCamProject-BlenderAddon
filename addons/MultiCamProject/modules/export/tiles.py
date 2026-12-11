@@ -6,15 +6,16 @@ map, uv_final, holds every tile side by side like UDIM: tile k (0-based) fills
 u in [k, k+1], v in [0, 1]. uv_normal is not touched - projection, BAo_ and the paint
 masks keep working on it; only the final bakes go through uv_final (one 8K per tile).
 
-uv_final is made once when the switch goes on: a copy of uv_normal, then each tile's
-parts unwrapped by their seams, packed to fill 0-1 and moved onto the tile. After that
-it is yours: edit it by hand ("Work on" picks the active UV map) or unwrap one tile /
-all tiles again with the buttons. Nothing re-unwraps it by itself; a reorder only shifts
+uv_final is made once when the switch goes on: a copy of uv_normal, each tile's islands
+kept in their uv_normal shape (moved, turned by 90 degrees, all scaled the same), packed to
+fill 0-1 on the tile. After that it is yours: edit it by hand ("Work on" picks the active
+UV map) or fit one tile / all tiles again with the buttons. Nothing redoes it by itself; a reorder only shifts
 the tiles, and faces off their tile are reported. MCP_TILE (the face's tile) follows
 the parts automatically."""
 import hashlib
 import os
 
+import bmesh
 import bpy
 import numpy as np
 from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatVectorProperty,
@@ -180,12 +181,16 @@ def _work_uv_set(self, value):
     _redraw()
 
 
+def _set_overlay(self, value):
+    self.show_3d = self.show_uv = value
+
+
 class MULTICAMPROJECT_PG_Tiles(bpy.types.PropertyGroup):
     work_uv: EnumProperty(
         name="Work on", description="The UV map you see and edit in the UV Editor (the "
         "active UV map). Bakes always use the right one",
         items=((UV_FINAL, "uv_final", "The final layout: one 0-1 square per tile, side by "
-                "side. Edit it like any UV map; the Unwrap buttons redo a tile", 'UV', 0),
+                "side. Edit it like any UV map; the Arrange UV buttons redo a tile", 'UV', 0),
                ("uv_normal", "uv_normal", "The processing UV: projection, BAo_ and the paint "
                 "masks", 'UV_DATA', 1)),
         get=_work_uv_get, set=_work_uv_set)
@@ -211,6 +216,10 @@ class MULTICAMPROJECT_PG_Tiles(bpy.types.PropertyGroup):
     show_uv: BoolProperty(name="Tiles in UV Editor", default=True,
                           description="Draw the tiles and their uv_final in the UV / Image "
                                       "Editor", update=_overlay_changed)
+    show_overlay: BoolProperty(
+        name="Texture Tile", description="Show the tiles: their colors on the faces in the 3D "
+        "View, their squares and uv_final in the UV Editor",
+        get=lambda s: s.show_3d or s.show_uv, set=_set_overlay)
 
 
 # ---------------------------------------------------------------- tiles + parts
@@ -290,7 +299,11 @@ def _loop_faces(me):
 
 
 def _final_uv(me):
-    layer = me.uv_layers.get(UV_FINAL)
+    return _layer_uv(me, UV_FINAL)
+
+
+def _layer_uv(me, name):
+    layer = me.uv_layers.get(name)
     if layer is None:
         return None
     uv = np.empty(len(me.loops) * 2, dtype=np.float32)
@@ -382,33 +395,135 @@ def write_tile_attr(obj):
     return ft, over
 
 
-def _unwrap(context, obj, select):
-    """Unwrap the faces in `select` into the active UV map by their seams (the tile's
-    border cuts too), then pack the islands to fill 0-1."""
+def _islands(me, uv, faces):
+    """The island of every face in `faces` (-1: not in it), and how many: connected through
+    edges that are no seam and that `uv` (per loop) does not cut. By the seams too, since
+    islands laid side by side (Project Pin Border) share their border UVs."""
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.faces.ensure_lookup_table()
+    ls = np.empty(len(me.polygons), dtype=np.int32)
+    me.polygons.foreach_get("loop_start", ls)
+    ls = ls.tolist()
+
+    def corners(f, e):
+        """{vertex: its UV} of face `f` at edge `e`."""
+        out = {}
+        for i, lp in enumerate(f.loops):
+            if lp.vert in e.verts:
+                out[lp.vert.index] = uv[ls[f.index] + i]
+        return out
+
+    def joined(f, g, e):
+        a, b = corners(f, e), corners(g, e)
+        return all(abs(a[v][0] - b[v][0]) < 1e-6 and abs(a[v][1] - b[v][1]) < 1e-6 for v in a)
+
+    own = np.full(len(me.polygons), -1, dtype=np.int32)
+    n = 0
+    for start in np.nonzero(faces)[0].tolist():
+        if own[start] != -1:
+            continue
+        own[start] = n
+        stack = [bm.faces[start]]
+        while stack:
+            f = stack.pop()
+            for e in f.edges:
+                if e.seam or len(e.link_faces) != 2:
+                    continue
+                for g in e.link_faces:
+                    if faces[g.index] and own[g.index] == -1 and joined(f, g, e):
+                        own[g.index] = n
+                        stack.append(g)
+        n += 1
+    bm.free()
+    return own, n
+
+
+def _pack(context, obj, faces, spread, rotate):
+    """Blender's Pack Islands on a UV map of its own holding `spread`: the packed UVs."""
     from ..baking import common
     s = common.settings(context.scene)
     res = common.resolution(obj, context.scene)
     margin = 2.0 * common.margin_px(s, res) / res
     me = obj.data
-    me.vertices.foreach_set("select", np.zeros(len(me.vertices), dtype=bool))
-    me.edges.foreach_set("select", np.zeros(len(me.edges), dtype=bool))
-    me.polygons.foreach_set("select", select)
-    me.update()
-    bpy.ops.object.mode_set(mode='EDIT')
+    uvs = me.uv_layers
+    tmp = uvs.new(name=UNWRAP_TMP, do_init=False)
+    if tmp is None:
+        raise RuntimeError("No room for a temporary UV map (8 at most)")
     try:
-        bpy.ops.mesh.select_mode(type='FACE', use_extend=False, use_expand=False)
-        bpy.ops.uv.unwrap(method='ANGLE_BASED', fill_holes=True, correct_aspect=True,
-                          margin_method='FRACTION', margin=margin)
-        bpy.ops.uv.select_all(action='SELECT')
-        bpy.ops.uv.pack_islands(shape_method='CONCAVE', margin_method='FRACTION',
-                                margin=margin, rotate=True)
+        tmp.uv.foreach_set("vector", spread.astype(np.float32).ravel())
+        uvs.active = tmp
+        me.vertices.foreach_set("select", np.zeros(len(me.vertices), dtype=bool))
+        me.edges.foreach_set("select", np.zeros(len(me.edges), dtype=bool))
+        me.polygons.foreach_set("select", faces)
+        me.update()
+        bpy.ops.object.mode_set(mode='EDIT')
+        try:
+            bpy.ops.mesh.select_mode(type='FACE', use_extend=False, use_expand=False)
+            bpy.ops.uv.select_all(action='SELECT')
+            bpy.ops.uv.pack_islands(shape_method='CONCAVE', margin_method='FRACTION',
+                                    margin=margin, rotate=rotate, rotate_method='CARDINAL')
+        finally:
+            bpy.ops.object.mode_set(mode='OBJECT')
+        out = np.empty(len(me.loops) * 2, dtype=np.float32)
+        uvs[UNWRAP_TMP].uv.foreach_get("vector", out)
+        return out.reshape(-1, 2).astype(np.float64)
     finally:
-        bpy.ops.object.mode_set(mode='OBJECT')
+        if uvs.get(UNWRAP_TMP):
+            uvs.remove(uvs[UNWRAP_TMP])
+
+
+def _fit(context, obj, faces, uv_normal, lf):
+    """The islands of `faces` exactly as uv_normal has them, packed to fill 0-1: each is only
+    moved and turned by 90 degrees, all of them scaled by the same amount. Per loop."""
+    own, n = _islands(obj.data, uv_normal, faces)
+    loops = np.nonzero(faces[lf])[0]
+    isl = own[lf[loops]]
+    src = uv_normal[loops].astype(np.float64)
+    count = np.bincount(isl, minlength=n)
+
+    def centre(p):
+        return np.stack([np.bincount(isl, p[:, i], n) / count for i in (0, 1)], 1)
+
+    c0 = centre(src)
+    rel = src - c0[isl]
+    # apart from each other, or Pack Islands would move neighbours as one
+    cols = int(np.ceil(np.sqrt(n)))
+    step = 2.2 * max(float(np.abs(rel).max()), 1e-6)
+    cell = np.stack([np.arange(n) % cols, np.arange(n) // cols], 1) * step
+    spread = np.zeros((len(obj.data.loops), 2))
+    spread[loops] = rel + cell[isl]
+    z = rel[:, 0] + 1j * rel[:, 1]
+    power = np.bincount(isl, np.abs(z) ** 2, n)
+    good = power > 1e-14
+    best = None
+    for rotate in (False, True):
+        got = _pack(context, obj, faces, spread, rotate)[loops]
+        if not np.isfinite(got).all():
+            continue
+        c1 = centre(got)
+        w = got - c1[isl]
+        # read back only each island's place, quarter turn and the one scale, and apply
+        # them to uv_normal: the shape stays exact
+        wz = (w[:, 0] + 1j * w[:, 1]) * np.conj(z)
+        a = (np.bincount(isl, wz.real, n) + 1j * np.bincount(isl, wz.imag, n)) \
+            / np.maximum(power, 1e-30)
+        scale = float(np.median(np.abs(a[good]))) if good.any() else 1.0
+        turn = 1j ** np.round(np.angle(a) / (np.pi / 2))
+        turn[~good] = 1.0
+        if best is None or scale > best[0] * 1.02:      # turned only where it gains
+            p = z * turn[isl] * scale
+            best = (scale, np.stack([p.real, p.imag], 1) + c1[isl])
+    if best is None:
+        raise RuntimeError("Pack Islands failed")
+    out = np.zeros((len(obj.data.loops), 2))
+    out[loops] = best[1]
+    return out
 
 
 def unwrap_tiles(context, obj, only=None):
-    """Unwrap each tile's parts again on uv_final (by your seams), pack them to fill 0-1
-    and move them onto their tile. `only`: one tile index. Object Mode. Returns a message."""
+    """Each tile's islands from uv_normal, in exactly that shape, packed to fill 0-1 on
+    their tile in uv_final. `only`: one tile index. Object Mode. Returns a message."""
     if obj.mode != 'OBJECT':
         raise RuntimeError("Object Mode needed")
     t = tiles_of(obj)
@@ -416,23 +531,28 @@ def unwrap_tiles(context, obj, only=None):
         raise RuntimeError("No tiles")
     sync_parts(obj)
     me = obj.data
+    if me.uv_layers.get("uv_normal") is None:
+        raise RuntimeError("No uv_normal to take the islands from")
     make_uv_final(obj)
     ft, over = write_tile_attr(obj)
     uvs = me.uv_layers
     prev_active = uvs.active.name if uvs.active else ""
     prev_render = next((u.name for u in uvs if u.active_render), "")
     lf = _loop_faces(me)
-    nl = len(me.loops)
     saved = {}
     for coll in ("vertices", "edges", "polygons"):
-        a = np.empty(len(getattr(me, coll)), dtype=bool)
-        getattr(me, coll).foreach_get("select", a)
-        saved[coll] = a
+        for flag in ("hide", "select"):     # hidden faces are packed too
+            a = np.empty(len(getattr(me, coll)), dtype=bool)
+            getattr(me, coll).foreach_get(flag, a)
+            saved[coll, flag] = a
     ts = context.scene.tool_settings
     select_mode = tuple(ts.mesh_select_mode)
     done = []
     try:
         uv = _final_uv(me)
+        uv_normal = _layer_uv(me, "uv_normal")
+        for coll in ("vertices", "edges", "polygons"):
+            getattr(me, coll).foreach_set("hide", np.zeros(len(getattr(me, coll)), dtype=bool))
         from ..baking.engine import selection
         with selection(context, obj, [obj]):
             with context.temp_override(active_object=obj, object=obj, selected_objects=[obj],
@@ -443,25 +563,15 @@ def unwrap_tiles(context, obj, only=None):
                     faces = ft == k
                     if not faces.any():
                         continue
-                    # a UV map of its own: the other tiles' islands would share the packing
-                    tmp = uvs.new(name=UNWRAP_TMP, do_init=False)
-                    try:
-                        uvs.active = tmp
-                        _unwrap(context, obj, faces)
-                        t_uv = np.empty(nl * 2, dtype=np.float32)
-                        uvs[UNWRAP_TMP].uv.foreach_get("vector", t_uv)
-                    finally:
-                        if uvs.get(UNWRAP_TMP):
-                            uvs.remove(uvs[UNWRAP_TMP])
                     loops = faces[lf]
-                    uv[loops] = t_uv.reshape(-1, 2)[loops]
+                    uv[loops] = _fit(context, obj, faces, uv_normal, lf)[loops]
                     uv[loops, 0] += k
                     done.append(t.tiles[k].name)
         uvs[UV_FINAL].uv.foreach_set("vector", uv.ravel())
     finally:
-        for coll, a in saved.items():
+        for (coll, flag), a in saved.items():
             if len(getattr(me, coll)) == len(a):
-                getattr(me, coll).foreach_set("select", a)
+                getattr(me, coll).foreach_set(flag, a)
         ts.mesh_select_mode = select_mode
         me.update()
         if uvs.get(prev_active):
@@ -471,7 +581,7 @@ def unwrap_tiles(context, obj, only=None):
     _drop_batches()
     _place_cache.pop(obj.name, None)
     t.note = f"{over} faces in two parts - Select Overlaps, fix before baking" if over else ""
-    msg = "uv_final: unwrapped " + (", ".join(done) if done else "nothing")
+    msg = "uv_final: uv_normal fitted on " + (", ".join(done) if done else "nothing")
     if over:
         msg += f"; {over} faces in two parts (first part wins)"
     return msg
@@ -515,9 +625,9 @@ def _window():
 
 
 def _run():
-    """Switched on: uv_final made and unwrapped once, then the map you work on. Always:
-    MCP_TILE written. uv_final is never unwrapped again by itself - that is the Unwrap
-    button, so your hand edits stay."""
+    """Switched on: uv_final made from uv_normal once, then the map you work on. Always:
+    MCP_TILE written. uv_final is never redone by itself - that is the Arrange
+    UV button, so your hand edits stay."""
     from ..baking import jobs
     if jobs.busy():
         return 2.0
@@ -655,10 +765,10 @@ class MULTICAMPROJECT_OT_TileMove(bpy.types.Operator):
 
 
 class MULTICAMPROJECT_OT_TileRebuild(bpy.types.Operator):
-    """Unwrap the tile's parts again on uv_final by your seams, pack the islands to fill
-    0-1 and move them onto their tile. Hand edits of that tile are replaced"""
+    """Take the islands of uv_normal in exactly their shape and pack them onto the tile their
+    split part is on (uv_final). Hand edits of uv_final are replaced"""
     bl_idname = "multicamproject.tile_rebuild"
-    bl_label = "Unwrap Tiles"
+    bl_label = "Arrange UV on Tiles"
     bl_options = {'REGISTER', 'UNDO'}
 
     index: IntProperty(default=-1, options={'SKIP_SAVE'})      # -1 = every tile
@@ -670,9 +780,8 @@ class MULTICAMPROJECT_OT_TileRebuild(bpy.types.Operator):
     @classmethod
     def description(cls, context, props):
         if props.index >= 0:
-            return ("Unwrap this tile's parts again on uv_final by your seams, pack them to "
-                    "fill 0-1 and move them onto the tile. Hand edits of this tile are "
-                    "replaced")
+            return ("Take this tile's islands from uv_normal in exactly their shape and pack "
+                    "them onto the tile (uv_final). Hand edits of this tile are replaced")
         return cls.__doc__
 
     def execute(self, context):
@@ -870,8 +979,7 @@ def draw_tiles(layout, context, obj):
     if not t.enabled:
         box.label(text="One texture for the whole object", icon='INFO')
         return
-    head.prop(t, "show_3d", text="", icon='SHADING_SOLID')
-    head.prop(t, "show_uv", text="", icon='UV_DATA')
+    head.prop(t, "show_overlay", text="", icon='OVERLAY')
     if obj.data.uv_layers.get(UV_FINAL) is not None:
         row = box.row(align=True)
         row.label(text="Work on", icon='GROUP_UVS')
@@ -915,7 +1023,7 @@ def draw_tiles(layout, context, obj):
         row.operator("multicamproject.tile_remove", text="", icon='X').index = i
     row = box.row(align=True)
     row.operator("multicamproject.tile_add", icon='ADD')
-    row.operator("multicamproject.tile_rebuild", text="Unwrap All Tiles", icon='UV').index = -1
+    row.operator("multicamproject.tile_rebuild", text="Arrange UV on Tiles", icon='UV').index = -1
     used = len(counts) if counts else len(t.tiles)
     box.label(text=f"{used} textures of {res // 1024}K - parts pick their tile above",
               icon='TEXTURE')
@@ -926,7 +1034,7 @@ def draw_tiles(layout, context, obj):
     elif off:
         box.label(text="Not on their tile: " + ", ".join(
             f"{t.tiles[k].name} {n} faces" for k, n in sorted(off.items())
-            if k < len(t.tiles)) + " - Unwrap (or move them by hand)", icon='ERROR')
+            if k < len(t.tiles)) + " - Arrange UV (or move them by hand)", icon='ERROR')
     if obj.data.uv_layers.get(UV_FINAL) is not None:
         draw_tile_textures(box, context, obj)
     if t.note:
@@ -1023,6 +1131,9 @@ def _draw_3d():
         return
     if not obj.visible_get():
         return
+    space = context.space_data
+    if space is not None and not space.overlay.show_overlays:
+        return                      # Viewport Overlays off: the tint with them
     k = ('3D', obj.name)
     key = _key(obj) + (tuple(round(v, 5) for row in obj.matrix_world for v in row),)
     hit = _batches.get(k)
@@ -1173,6 +1284,69 @@ def _draw_uv():
     gpu.state.blend_set('NONE')
 
 
+class _Guides:
+    """A layout of Viewport Overlays > Guides that adds Texture Tile right of Reference
+    Spheres (a panel's append only reaches below all of it)."""
+
+    def __init__(self, layout, tiles, state):
+        for k, v in (("_l", layout), ("_t", tiles), ("_s", state)):
+            object.__setattr__(self, k, v)
+
+    def __getattr__(self, name):
+        return getattr(self._l, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._l, name, value)
+
+    def row(self, **kw):
+        return _Guides(self._l.row(**kw), self._t, self._s)
+
+    def column(self, **kw):
+        return _Guides(self._l.column(**kw), self._t, self._s)
+
+    def split(self, **kw):
+        return _Guides(self._l.split(**kw), self._t, self._s)
+
+    def prop(self, data, name, *args, **kw):
+        self._l.prop(data, name, *args, **kw)
+        if name == "show_look_dev" and not self._s["drawn"]:
+            self._l.prop(self._t, "show_overlay")
+            self._s["drawn"] = True
+
+
+class _Panel:
+    def __init__(self, real, layout):
+        self._r, self.layout = real, layout
+
+    def __getattr__(self, name):
+        return getattr(self._r, name)
+
+
+_guides = {"orig": None}
+
+
+def _draw_guides(self, context):
+    """Blender's Guides, with the active object's tile switch."""
+    obj = _active_tiled(context)
+    if obj is None:
+        return _guides["orig"](self, context)
+    t, state = tiles_of(obj), {"drawn": False}
+    _guides["orig"](_Panel(self, _Guides(self.layout, t, state)), context)
+    if not state["drawn"]:      # no Reference Spheres (Solid view): a line of its own
+        self.layout.active = context.space_data.overlay.show_overlays
+        self.layout.prop(t, "show_overlay")
+
+
+def _patch_guides(on):
+    """Blender's own draw among the panel's draw functions, ours in its place."""
+    funcs = bpy.types.VIEW3D_PT_overlay_guides._dyn_ui_initialize()
+    if on and _draw_guides not in funcs:
+        _guides["orig"] = funcs[0]
+        funcs[0] = _draw_guides
+    elif not on and _draw_guides in funcs:
+        funcs[funcs.index(_draw_guides)] = _guides["orig"]
+
+
 def _pixel_projection(region):
     from mathutils import Matrix
     w, h = max(region.width, 1), max(region.height, 1)
@@ -1193,6 +1367,7 @@ def register():
     bpy.types.Object.multicamproject_tiles = PointerProperty(type=MULTICAMPROJECT_PG_Tiles)
     if _on_depsgraph not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(_on_depsgraph)
+    _patch_guides(True)
     if not bpy.app.background:
         _handles.append((bpy.types.SpaceView3D, bpy.types.SpaceView3D.draw_handler_add(
             _draw_3d, (), 'WINDOW', 'POST_VIEW')))
@@ -1202,6 +1377,7 @@ def register():
 
 
 def unregister():
+    _patch_guides(False)
     for space, h in _handles:
         space.draw_handler_remove(h, 'WINDOW')
     _handles.clear()

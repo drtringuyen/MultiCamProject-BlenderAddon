@@ -286,7 +286,7 @@ def draw_work(layout, context):
     scene = context.scene
     _draw_split(layout, context, core.work_object(scene))
     box = layout.box().column(align=True)
-    main = os.path.basename(scene.get(core.WORK_KEY, ""))
+    main = scene.get(core.WORK_KEY, "").replace("\\", "/").rsplit("/", 1)[-1]
     box.label(text=f"Work window: {scene.get(core.WORK_OBJECT_KEY, '')} of {main}",
               icon='LINKED')
     row = box.row(align=True)
@@ -303,6 +303,11 @@ def draw_work(layout, context):
                  text=_send_back_text(context, budget))
     if colored:
         _budget_block(row)
+    try:
+        from ..estimation import refetch
+        refetch.draw(row)           # the main file's budget again
+    except ImportError:
+        pass
     info = box.column(align=True)
     info.active = False
     info.label(text="Mesh, painting, cameras + bakes made here · Send Back any time",

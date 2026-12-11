@@ -2,9 +2,10 @@
 
 GN-Final is the user's group and stays as it is. A small per-object modifier GN-Tiles
 runs right after it, only while Final is on:
-  1. uv_normal = uv_final - (tile, 0) on every corner (MCP_TILE: the tile of each face,
-     written by export/tiles.write_tile_attr) - so MAT_ and everything else that reads uv_normal
-     (the exporter too) sees the tile's own 0-1 layout
+  1. MCP_TILE_VIEW = uv_final - (tile, 0) on every corner (MCP_TILE: the tile of each face,
+     written by export/tiles.write_tile_attr): the tile's own 0-1 layout, which the tile
+     materials read. During an export it goes into uv_normal instead, the one UV map the FBX
+     gets. Never in the view: the UV Editor draws the modifiers' uv_normal in Object Mode
   2. Set Material MAT_<obj>_<tile> on each tile's faces
 It is on in "Baked Tiles" (and always during an export); "Baked" shows the object's own
 MAT_ / ALB_ / NOR_ on uv_normal with GN-Tiles off.
@@ -19,7 +20,13 @@ MOD_NAME = "GN-Tiles"
 GROUP_PREFIX = "GN-Tiles | "
 TILE_TAG = "multicamproject_tile_mat"
 TILE_ATTR = "MCP_TILE"
+VIEW_UV = "MCP_TILE_VIEW"
 P = "mcp_bake_"
+
+
+def _uv_name():
+    from . import gn_final
+    return common.UV_NORMAL if gn_final._albedo_on else VIEW_UV
 
 
 def _tiles():
@@ -42,7 +49,7 @@ def tile_mat_name(obj, x):
 
 def _fill(mat, alb, nor):
     """MAT_'s layout (material.build): ALB_ -> Base Color, NOR_ -> tangent Normal Map, both
-    on uv_normal (GN-Tiles puts the tile's layout there)."""
+    on the UV map GN-Tiles puts the tile's layout in."""
     from ..camera_project import core as cp
     mat.use_nodes = True
     nt = mat.node_tree
@@ -61,7 +68,7 @@ def _fill(mat, alb, nor):
     bsdf.inputs["Roughness"].default_value = cp.ROUGHNESS
     bsdf.inputs["Metallic"].default_value = 0.0
     b.link(bsdf.outputs[0], out.inputs["Surface"])
-    uv = node("ShaderNodeUVMap", "uv", (-700, -100), uv_map=common.UV_NORMAL)
+    uv = node("ShaderNodeUVMap", "uv", (-700, -100), uv_map=_uv_name())
     a = node("ShaderNodeTexImage", "alb", (-400, 100), image=alb)
     a.label = "ALB"
     b.link(uv.outputs["UV"], a.inputs["Vector"])
@@ -71,7 +78,7 @@ def _fill(mat, alb, nor):
         n.label = "NOR"
         b.link(uv.outputs["UV"], n.inputs["Vector"])
         nm = node("ShaderNodeNormalMap", "normalmap", (-120, -300), space='TANGENT',
-                  uv_map=common.UV_NORMAL)
+                  uv_map=_uv_name())
         b.link(n.outputs["Color"], nm.inputs["Color"])
         b.link(nm.outputs["Normal"], bsdf.inputs["Normal"])
 
@@ -126,7 +133,7 @@ def _group(obj):
         ng.nodes.clear()
         ng.interface.clear()
     ng.is_modifier = True
-    ng.description = ("Texture Tiles in Final: uv_normal = uv_final of the face's tile, "
+    ng.description = ("Texture Tiles in Final: the tile's own layout from uv_final, "
                       "and each tile's MAT_")
     ng.interface.new_socket("Geometry", in_out='INPUT', socket_type='NodeSocketGeometry')
     ng.interface.new_socket("Geometry", in_out='OUTPUT', socket_type='NodeSocketGeometry')
@@ -145,8 +152,8 @@ def _group(obj):
     b.link(uvf.outputs["Attribute"], sub.inputs[0])
     b.link(off.outputs["Vector"], sub.inputs[1])
     st = b.n("GeometryNodeStoreNamedAttribute", (-200, 0), data_type='FLOAT2', domain='CORNER')
-    st.inputs["Name"].default_value = common.UV_NORMAL
-    st.label = "uv_normal = tile layout"
+    st.inputs["Name"].default_value = _uv_name()
+    st.label = "Tile layout"
     b.link(gi.outputs[0], st.inputs["Geometry"])
     b.link(sub.outputs["Vector"], st.inputs["Value"])
     g = st.outputs["Geometry"]
@@ -238,12 +245,29 @@ def sync(obj, final=None):
             return
         m = obj.modifiers.new(MOD_NAME, 'NODES')
     m.node_group = _group(obj)
+    for mat in materials(obj):              # they read the UV map the group just wrote
+        for n in mat.node_tree.nodes if mat.node_tree else ():
+            if n.name in (P + "uv", P + "normalmap") and n.uv_map != _uv_name():
+                n.uv_map = _uv_name()
     m.show_viewport = m.show_render = bool(final)
     last = len(obj.modifiers) - 1
     if list(obj.modifiers).index(m) != last:
         with bpy.context.temp_override(object=obj, active_object=obj):
             bpy.ops.object.modifier_move_to_index(modifier=m.name, index=last)
     obj.update_tag()
+
+
+def upgrade():
+    """Files from before 2026-12-11: GN-Tiles wrote the tile layout into uv_normal."""
+    for obj in bpy.data.objects:
+        if obj.library or obj.type != 'MESH' or not is_on(obj):
+            continue
+        m = _modifier(obj)
+        ng = m.node_group if m is not None else None
+        if ng is not None and any(n.type == 'STORE_NAMED_ATTRIBUTE'
+                                  and n.inputs["Name"].default_value == common.UV_NORMAL
+                                  for n in ng.nodes):
+            sync(obj)
 
 
 def refresh(obj, scene):
