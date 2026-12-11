@@ -983,6 +983,10 @@ def send_back(context):
     job_id = scene.get(WORK_ID_KEY, "")
     if obj is None or not job_id:
         raise RuntimeError("This window's object is gone")
+    from ... import module_manager
+    if module_manager.is_loaded("remesh"):      # seams an undo of Dyntopo took: back first
+        from ..remesh import dyntopo_guard
+        dyntopo_guard.settle(leave=True)
     if obj.mode != 'OBJECT':
         obj.update_from_editmode()
     ensure_origin(obj)          # checked once more as it leaves: Receive centers it too

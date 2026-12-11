@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Seams and UVs survive Ctrl+Z after the Decimate Brush (2026-12-11)
+
+- Blender 5.2.2 loses every seam, UV map, color and face set when Ctrl+Z steps back past the
+  end of a Dyntopo session (the Decimate Brush) and Dyntopo is left again. The add-on now
+  remembers them at that undo and puts them back, also before a save and before Send Back.
+
 ### Folders follow a renamed room (2026-12-08)
 
 - A folder setting (Scan Textures, Bake, Export, Photos, Overrides) whose folder is gone points

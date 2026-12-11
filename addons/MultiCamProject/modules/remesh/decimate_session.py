@@ -40,6 +40,9 @@ def start(obj):
     global _active
     if _active is not None and _active != obj.name:
         stop()
+    if _active != obj.name:
+        from . import dyntopo_guard
+        dyntopo_guard.remember(obj)     # seams and UVs, should an undo lose them
     off = json.loads(obj.get(KEY, "[]")) if obj.get(KEY) else []
     for m in obj.modifiers:
         if m.show_viewport:
