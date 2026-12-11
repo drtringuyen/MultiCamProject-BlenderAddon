@@ -5,7 +5,8 @@ vertex groups: a scan's triangles at a border have all 3 corners on the border, 
 vertex rule puts them in both parts. Only the export splits: the object in Blender stays
 one mesh (bake, paint, seams), the FBX gets an empty (or the mesh of the faces in no
 part) with one child per part, named <name>, its origin at its bounding box center, all
-on the same MAT_. A face in two parts goes to the first part by name (a warning)."""
+on the same MAT_. A face belongs to one part: assigning it takes it out of the others
+(older files may still have faces in two: the first part by name gets them, a warning)."""
 import bmesh
 import bpy
 import numpy as np
@@ -18,6 +19,14 @@ def part_names(me):
     """The mesh's SPLIT_ attributes, sorted (the order overlaps are given away in)."""
     return sorted(a.name for a in me.attributes
                   if a.name.startswith(PREFIX) and a.domain == 'FACE' and a.data_type == 'INT')
+
+
+def live_names(obj):
+    """part_names() that also knows what this Edit Mode session added or deleted."""
+    if obj.mode != 'EDIT':
+        return part_names(obj.data)
+    bm = bmesh.from_edit_mesh(obj.data)
+    return sorted(l.name for l in bm.faces.layers.int.values() if l.name.startswith(PREFIX))
 
 
 def label(name):
@@ -199,6 +208,31 @@ def _done(obj, bm, select=False):
         bm.select_flush_mode()
     bmesh.update_edit_mesh(obj.data, loop_triangles=False, destructive=False)
     bm_stats(obj, bm)
+    from . import tiles
+    if tiles.is_on(obj):            # a new part gets its Tile dropdown right away
+        tiles.sync_parts(obj)
+        tiles.schedule(obj)
+
+
+def _give(bm, name):
+    """The selected faces to part `name` and out of every other part: the last one a face
+    is assigned to has it. Returns (faces, how many of them another part had)."""
+    lay = bm.faces.layers.int[name]
+    others = [l for l in bm.faces.layers.int.values()
+              if l.name.startswith(PREFIX) and l.name != name]
+    n = moved = 0
+    for f in bm.faces:
+        if not f.select:
+            continue
+        n += 1
+        f[lay] = 1
+        had = False
+        for other in others:
+            if f[other]:
+                f[other] = 0
+                had = True
+        moved += had
+    return n, moved
 
 
 class MULTICAMPROJECT_OT_SplitAdd(bpy.types.Operator):
@@ -234,20 +268,17 @@ class MULTICAMPROJECT_OT_SplitAdd(bpy.types.Operator):
         lay = bm.faces.layers.int.get(full)
         had = lay is not None
         if lay is None:
-            lay = bm.faces.layers.int.new(full)
-        n = 0
-        for f in bm.faces:
-            if f.select:
-                f[lay] = 1
-                n += 1
+            bm.faces.layers.int.new(full)
+        n, moved = _give(bm, full)
         _done(obj, bm)
         self.report({'INFO'}, f"{full}: {n} selected faces added"
-                    + (" (it existed)" if had else ""))
+                    + (" (it existed)" if had else "")
+                    + (f", {moved} taken from other parts" if moved else ""))
         return {'FINISHED'}
 
 
 class MULTICAMPROJECT_OT_SplitAssign(bpy.types.Operator):
-    """Add the selected faces to this part (Remove: take them out)"""
+    """Add the selected faces to this part, out of any other (Remove: take them out)"""
     bl_idname = "multicamproject.split_assign"
     bl_label = "Assign to Split Part"
     bl_options = {'REGISTER', 'UNDO'}
@@ -262,17 +293,21 @@ class MULTICAMPROJECT_OT_SplitAssign(bpy.types.Operator):
     @classmethod
     def description(cls, context, props):
         return ("Take the selected faces out of this part" if props.remove
-                else "Add the selected faces to this part")
+                else "Add the selected faces to this part (and out of any other part)")
 
     def execute(self, context):
         obj, bm = _edit(context)
         lay = bm.faces.layers.int.get(self.part)
         if lay is None:
             return {'CANCELLED'}
-        v = 0 if self.remove else 1
-        for f in bm.faces:
-            if f.select:
-                f[lay] = v
+        if self.remove:
+            for f in bm.faces:
+                if f.select:
+                    f[lay] = 0
+        else:
+            n, moved = _give(bm, self.part)
+            self.report({'INFO'}, f"{self.part}: {n} selected faces"
+                        + (f", {moved} taken from other parts" if moved else ""))
         _done(obj, bm)
         return {'FINISHED'}
 

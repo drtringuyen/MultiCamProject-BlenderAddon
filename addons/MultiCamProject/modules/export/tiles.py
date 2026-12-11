@@ -233,7 +233,7 @@ def sync_parts(obj):
     """The part -> tile map follows the mesh's SPLIT_ attributes: new parts go on the tile
     named like them (else the first), gone parts are dropped."""
     t = tiles_of(obj)
-    names = split.part_names(obj.data)
+    names = split.live_names(obj)
     for i in reversed(range(len(t.parts))):
         if t.parts[i].name not in names:
             t.parts.remove(i)
@@ -527,11 +527,11 @@ def _run():
         obj = bpy.data.objects.get(name)
         if obj is None or not is_on(obj):
             continue
-        if obj.mode != 'OBJECT':
-            left.add(name)                  # again when it leaves Edit Mode
-            continue
         try:
-            sync_parts(obj)
+            sync_parts(obj)             # in Edit Mode too: the Tile dropdowns
+            if obj.mode != 'OBJECT':
+                left.add(name)          # the rest when it leaves Edit Mode
+                continue
             if obj.data.uv_layers.get(UV_FINAL) is None:
                 if obj.multicamproject_bake.locked:
                     tiles_of(obj).note = "Locked Finish - uv_final not made"
@@ -856,6 +856,8 @@ def draw_part_tile(row, obj, name):
         row.prop(p, "tile", text="")
     else:
         row.label(text="(new)")
+        if obj.name not in _pending:
+            schedule(obj)               # its dropdown, in a moment (a draw cannot write)
 
 
 def draw_tiles(layout, context, obj):

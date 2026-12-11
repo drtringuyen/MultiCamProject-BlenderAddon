@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Split Parts: one part per face, and the Tile dropdown (2026-12-11)
+
+- Assigning faces to a split part takes them out of every other part: the last one wins.
+- Fixed: a part added while Texture Tiles is on could stay on "(new)" with no Tile dropdown.
+  It now has one right away, also in Edit Mode.
+
 ### Project Pin Border (2026-12-11)
 
 - U menu (U, then P) and 03. Mesh Editing: projects the seam islands of the selected faces from the view
