@@ -10,6 +10,8 @@ Match Tiles       uv_tiles: every tile at the lowest tile's pixels per metre.
 Auto Layout Sel.  uv_tiles: the selected islands, at their tile's pixels per metre, packed
                   into the free space of their tile; the rest locked.
 """
+import math
+
 import bmesh
 import bpy
 import numpy as np
@@ -292,8 +294,9 @@ def _update_paint_uv(context, obj, rep, margin_px, size, force=None, allowed=Non
 
 # ---------------------------------------------------------------- Fix All Tiny (uv_tiles)
 
-def fix_tiny(context, obj, faces):
-    """Unwrap the faces + one ring around them on uv_tiles, the ring's outer border pinned."""
+def fix_tiny(context, obj, faces, rings=1, pin_border=True):
+    """Unwrap the faces + `rings` rings around them on uv_tiles, the outer border pinned
+    (pin_border False: nothing pinned - whole islands unwrapped anew)."""
     if not len(faces):
         return "Nothing tiny"
     if obj.mode == 'EDIT':
@@ -308,15 +311,19 @@ def fix_tiny(context, obj, faces):
         lay = st.lay
         core = set(int(i) for i in faces)
         region = set(core)
-        for i in core:                               # one ring of neighbours
-            for v in bm.faces[i].verts:
-                for f in v.link_faces:
-                    region.add(f.index)
+        for _r in range(rings):                      # rings of neighbours
+            grow = set()
+            for i in region:
+                for v in bm.faces[i].verts:
+                    for f in v.link_faces:
+                        grow.add(f.index)
+            region |= grow
         border = set()
-        for i in region:
-            for v in bm.faces[i].verts:
-                if any(f.index not in region for f in v.link_faces):
-                    border.add(v.index)
+        if pin_border:
+            for i in region:
+                for v in bm.faces[i].verts:
+                    if any(f.index not in region for f in v.link_faces):
+                        border.add(v.index)
         inside = np.zeros(m.nf, bool)
         inside[list(region)] = True
         for f in bm.faces:
@@ -419,6 +426,192 @@ def fix_overlap(context, obj, faces):
     if open_border:
         msg += f" - {open_border} border edges left open (hole on the mesh's edge)"
     return msg, len(new)
+
+
+# ---------------------------------------------------------------- Fix All (layout)
+
+FIX_ALL_KEYS = ("FOLDED", "COLLAPSED", "OVERLAP")
+
+
+def _layout_faces(rep, keys=FIX_ALL_KEYS):
+    parts = [c.faces() for k in keys
+             for c in [rep.get(tiles.UV_FINAL, k)] if c is not None and c.count()]
+    return np.unique(np.concatenate(parts)) if parts else np.zeros(0, np.int64)
+
+
+def _snapshot(obj):
+    if obj.mode == 'EDIT':
+        obj.update_from_editmode()
+    m = uv_check._Mesh(obj.data)
+    return m.uv(tiles.UV_FINAL).astype(np.float32)
+
+
+def _restore(context, obj, uv):
+    was = obj.mode
+    if was == 'EDIT':
+        bpy.ops.object.mode_set(mode='OBJECT')
+    obj.data.uv_layers[tiles.UV_FINAL].uv.foreach_set("vector", uv.ravel())
+    obj.data.update()
+    if was == 'EDIT':
+        bpy.ops.object.mode_set(mode='EDIT')
+
+
+def _score(rep):
+    return len(_layout_faces(rep, FIX_ALL_KEYS + ("OFF_TILE",)))
+
+
+def fix_all(context, obj, rounds=2):
+    """uv_tiles: every folded, collapsed and overlapping face fixed where an unwrap can -
+    small islands with a problem unwrapped anew and packed into free space on their tile,
+    spots in the big islands unwrapped with 3 rings of neighbours, the outer border pinned.
+    A step that leaves more wrong faces than before (off its tile included) is undone. What
+    is still wrong ends selected in Edit Mode: delete it and start that spot over (a fold
+    in the scan's own surface no unwrap can undo). Returns (faces fixed, faces left)."""
+    rep = uv_check.run(obj, context.scene)
+    first = _layout_faces(rep)
+    best = _score(rep)
+
+    def attempt(step):
+        nonlocal rep, best
+        keep = _snapshot(obj)
+        step()
+        new = uv_check.run(obj, context.scene)
+        if _score(new) < best:
+            rep, best = new, _score(new)
+            return True
+        _restore(context, obj, keep)            # worse or no better: as it was
+        uv_check.forget(obj.name)
+        rep = uv_check.run(obj, context.scene)
+        return False
+
+    small = _small_islands(obj, _layout_faces(rep))
+    if small:
+        def anew():
+            fix_tiny(context, obj, np.concatenate([g for g, _k in small]), rings=0,
+                     pin_border=False)
+            _repack(context, obj, small)
+        attempt(anew)
+    for _r in range(rounds):
+        faces = _layout_faces(rep)
+        if not len(faces) or not attempt(lambda: fix_tiny(context, obj, faces, rings=3)):
+            break
+    left = _layout_faces(rep)
+    from . import uv_check_ui
+    if len(left):
+        uv_check_ui.select_faces(context, obj, left)
+    return len(set(first.tolist()) - set(left.tolist())), len(left)
+
+
+REPACK_MAX = 0.05       # islands up to this share of their tile's faces may be repacked
+
+
+def _small_islands(obj, faces):
+    """[(faces, tile)] of the small islands (up to REPACK_MAX of their tile) among `faces`."""
+    if not len(faces):
+        return []
+    if obj.mode == 'EDIT':
+        obj.update_from_editmode()
+    m = uv_check._Mesh(obj.data)
+    uv = m.uv(tiles.UV_FINAL)
+    isl = uv_check.islands(m, uv)
+    att = obj.data.attributes.get(tiles.TILE_ATTR)
+    ft = np.zeros(m.nf, np.int64)
+    if att is not None and len(att.data) == m.nf:
+        a = np.empty(m.nf, np.int32)
+        att.data.foreach_get("value", a)
+        ft = a.astype(np.int64)
+    per_tile = np.bincount(ft, minlength=int(ft.max()) + 1)
+    sizes = np.bincount(isl)
+    pick = []
+    for i in np.unique(isl[np.asarray(faces, np.int64)]).tolist():
+        g = np.nonzero(isl == i)[0]
+        k = int(np.bincount(ft[g]).argmax())
+        if sizes[i] <= REPACK_MAX * per_tile[k]:
+            pick.append((g, k))
+    return pick
+
+
+def _repack(context, obj, small):
+    """Each island onto its own tile (unwrapped anew it sits in 0-1), then Auto Layout
+    Selected (even density) packs them into free space there."""
+    from . import uv_check_ui
+    uv_check_ui.select_faces(context, obj, np.concatenate([g for g, _k in small]),
+                             frame=False)
+    me = obj.data
+    bm = bmesh.from_edit_mesh(me)
+    bm.faces.ensure_lookup_table()
+    lay = bm.loops.layers.uv[tiles.UV_FINAL]
+    for g, k in small:
+        loops = [lp for i in g.tolist() for lp in bm.faces[i].loops]
+        cu = sum(lp[lay].uv.x for lp in loops) / len(loops)
+        cv = sum(lp[lay].uv.y for lp in loops) / len(loops)
+        du, dv = k + 0.5 - cu, 0.5 - cv
+        for lp in loops:
+            lp[lay].uv.x += du
+            lp[lay].uv.y += dv
+    bmesh.update_edit_mesh(me, loop_triangles=False, destructive=False)
+    auto_layout_selected(context, obj, even=True)
+
+
+# ---------------------------------------------------------------- Split to Tile
+
+def split_to_tile(context, obj):
+    """The faces off their tile, each connected piece split off (its border marked as a
+    seam) and moved by whole squares onto its own tile (MCP_TILE). They stay selected:
+    put them where they belong (G in the UV Editor). Returns the pieces moved."""
+    rep = uv_check.run(obj, context.scene)
+    c = rep.get(tiles.UV_FINAL, "OFF_TILE")
+    faces = c.faces() if c is not None else np.zeros(0, np.int64)
+    if not len(faces):
+        return 0
+    from . import uv_check_ui
+    uv_check_ui.select_faces(context, obj, faces, frame=False)
+    me = obj.data
+    bm = bmesh.from_edit_mesh(me)
+    bm.faces.ensure_lookup_table()
+    lay = bm.loops.layers.uv.get(tiles.UV_FINAL)
+    tl = bm.faces.layers.int.get(tiles.TILE_ATTR)
+    if lay is None:
+        return 0
+    want = {bm.faces[int(i)] for i in faces if int(i) < len(bm.faces)}
+    left, pieces = set(want), []
+    while left:                         # connected pieces (shared edges)
+        stack = [left.pop()]
+        piece = set(stack)
+        while stack:
+            for e in stack.pop().edges:
+                for g in e.link_faces:
+                    if g in left:
+                        left.remove(g)
+                        piece.add(g)
+                        stack.append(g)
+        pieces.append(piece)
+    for piece in pieces:
+        ks = [f[tl] for f in piece] if tl is not None else [0]
+        k = max(set(ks), key=ks.count)
+        loops = [lp for f in piece for lp in f.loops]
+        cu = sum(lp[lay].uv.x for lp in loops) / len(loops)
+        cv = sum(lp[lay].uv.y for lp in loops) / len(loops)
+        du, dv = k - math.floor(cu), -math.floor(cv)
+        us = [lp[lay].uv.x + du for lp in loops]
+        vs = [lp[lay].uv.y + dv for lp in loops]
+        # and the rest of the way in, where it fits: its whole box inside the square
+        if max(us) - min(us) <= 1.0:
+            du += max(0.0, k - min(us)) - max(0.0, max(us) - (k + 1))
+        if max(vs) - min(vs) <= 1.0:
+            dv += max(0.0, -min(vs)) - max(0.0, max(vs) - 1.0)
+        for lp in loops:                # only these faces' corners: split off by moving
+            lp[lay].uv.x += du
+            lp[lay].uv.y += dv
+        for f in piece:
+            for e in f.edges:
+                if any(g not in piece for g in e.link_faces):
+                    e.seam = True       # the split stays a split (Heal Torn UVs keeps it)
+    bm.select_flush_mode()
+    bmesh.update_edit_mesh(me, loop_triangles=False, destructive=False)
+    uv_check_ui._frame(context)
+    uv_check.forget(obj.name)
+    return len(pieces)
 
 
 # ---------------------------------------------------------------- Match Tiles
@@ -612,6 +805,58 @@ class MULTICAMPROJECT_OT_UVFixOverlap(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class MULTICAMPROJECT_OT_UVFixAll(bpy.types.Operator):
+    """Layout (uv_tiles): unwrap every folded, collapsed and overlapping spot again
+    between its pinned neighbours, twice. What it cannot fix is left selected in Edit Mode -
+    delete it and start that spot over"""
+    bl_idname = "multicamproject.uv_fix_all"
+    bl_label = "Fix All"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return tiles.is_on(obj) and not obj.multicamproject_bake.locked
+
+    def execute(self, context):
+        obj = context.active_object
+        fixed, left = fix_all(context, obj)
+        tiles._redraw()
+        if left:
+            self.report({'WARNING'}, f"Fix All: {fixed} faces fixed, {left} could not be - "
+                                     "they are selected: delete them (X) and start over there")
+        else:
+            self.report({'INFO'}, f"Fix All: {fixed} faces fixed - nothing folded, collapsed "
+                                  "or overlapping left")
+        return {'FINISHED'}
+
+
+class MULTICAMPROJECT_OT_UVSplitToTile(bpy.types.Operator):
+    """Split the faces that are off their tile from their neighbours and move them onto
+    their own tile (whole squares). They stay selected, their border marked as a seam: put
+    them where they belong"""
+    bl_idname = "multicamproject.uv_split_to_tile"
+    bl_label = "Split to Tile"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return tiles.is_on(obj) and not obj.multicamproject_bake.locked
+
+    def execute(self, context):
+        obj = context.active_object
+        n = split_to_tile(context, obj)
+        tiles._drop_batches(obj.name)
+        tiles._redraw()
+        if not n:
+            self.report({'INFO'}, "Nothing off its tile")
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"{n} piece(s) split off and moved onto their tile - selected: "
+                              "move them into place (G)")
+        return {'FINISHED'}
+
+
 class MULTICAMPROJECT_OT_UVMatchTiles(bpy.types.Operator):
     """Scale every tile's islands to the lowest tile's pixels per metre, so all tiles look
     equally sharp (some space stays free)"""
@@ -688,7 +933,8 @@ class MULTICAMPROJECT_OT_UVEditTiles(bpy.types.Operator):
 
 
 _classes = (MULTICAMPROJECT_OT_UpdatePaintUV, MULTICAMPROJECT_OT_UVFixTiny,
-            MULTICAMPROJECT_OT_UVFixOverlap,
+            MULTICAMPROJECT_OT_UVFixOverlap, MULTICAMPROJECT_OT_UVFixAll,
+            MULTICAMPROJECT_OT_UVSplitToTile,
             MULTICAMPROJECT_OT_UVMatchTiles, MULTICAMPROJECT_OT_UVAutoLayoutSelected,
             MULTICAMPROJECT_OT_UVEditTiles)
 

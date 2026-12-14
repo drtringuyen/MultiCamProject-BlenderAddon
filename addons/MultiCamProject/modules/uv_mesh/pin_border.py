@@ -239,7 +239,6 @@ def _menu(self, context):
     col = self.layout.column()      # its own layout: the operator context stays out of the rest
     col.operator_context = 'INVOKE_REGION_WIN'     # invoked, never executed: it reads the view
     col.operator(MULTICAMPROJECT_OT_ProjectPinBorder.bl_idname, icon='PINNED')
-    col.operator("multicamproject.heal_torn_uv", icon='AUTOMERGE_OFF')     # its clean-up
     self.layout.separator()
 
 

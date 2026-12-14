@@ -324,38 +324,46 @@ def weld(faces, uv, tile_layer=None):
 
 
 class MULTICAMPROJECT_OT_HealTornUV(bpy.types.Operator):
-    """Corners of a face that sit in another island (a sliver or a spike out of the island
-    border): put them back where the face's own island has them. On the selected faces
-    (none selected: all visible), in the active UV map"""
+    """Faces stretched across two islands (a sliver or a spike out of an island border) laid
+    back into their own island, and a vertex split apart on one side of a seam welded into
+    one point. The UV Check button: the whole layout (uv_tiles); in Edit Mode otherwise the
+    selected faces (none: all visible) in the active UV map"""
     bl_idname = "multicamproject.heal_torn_uv"
     bl_label = "Heal Torn UVs"
     bl_options = {'REGISTER', 'UNDO'}
 
+    layout: bpy.props.BoolProperty(
+        default=False, options={'HIDDEN', 'SKIP_SAVE'},
+        description="The whole layout (uv_tiles) of the active object, from any mode")
+
     @classmethod
     def poll(cls, context):
-        if context.mode != 'EDIT_MESH':
-            cls.poll_message_set("Edit Mode")
+        obj = context.active_object
+        if obj is None or obj.type != 'MESH':
+            return False
+        if context.mode != 'EDIT_MESH' and obj.mode != 'OBJECT':
+            cls.poll_message_set("Object or Edit Mode")
             return False
         return True
 
     def execute(self, context):
-        found = moved = left = welded = 0
-        for obj in context.objects_in_mode_unique_data:
-            if obj.type != 'MESH' or obj.data.uv_layers.active is None:
-                continue
-            bm = bmesh.from_edit_mesh(obj.data)
-            uv = bm.loops.layers.uv.active
-            faces = [f for f in bm.faces if not f.hide]
-            if any(f.select for f in faces):
-                faces = [f for f in faces if f.select]
-            tiles_map = obj.data.uv_layers.active.name == TILES_UV
-            tl = bm.faces.layers.int.get(TILE_ATTR)
-            a, b, c = heal(faces, uv, tl, tiles_map)
-            found, moved, left = found + a, moved + b, left + c
-            w = weld(faces, uv, tl if tiles_map else None)
-            welded += w
-            if b or w:
-                bmesh.update_edit_mesh(obj.data, loop_triangles=False, destructive=False)
+        obj = context.active_object
+        was = obj.mode
+        if self.layout and obj.data.uv_layers.get(TILES_UV) is None:
+            self.report({'ERROR'}, "No uv_tiles")
+            return {'CANCELLED'}
+        if was != 'EDIT':
+            bpy.ops.object.mode_set(mode='EDIT')
+        try:
+            found, moved, left, welded = self._run(context, obj)
+        finally:
+            if was != 'EDIT':
+                bpy.ops.object.mode_set(mode=was)
+        try:
+            from ..export import uv_check
+            uv_check.forget(obj.name)
+        except ImportError:
+            pass
         if not found and not welded:
             self.report({'INFO'}, "Heal Torn UVs: nothing torn, every vertex in one piece")
             return {'CANCELLED'}
@@ -365,6 +373,30 @@ class MULTICAMPROJECT_OT_HealTornUV(bpy.types.Operator):
             msg += f", {left} still torn"
         self.report({'WARNING'} if left else {'INFO'}, msg)
         return {'FINISHED'}
+
+    def _run(self, context, active):
+        found = moved = left = welded = 0
+        objs = [active] if self.layout else list(context.objects_in_mode_unique_data)
+        for obj in objs:
+            if obj.type != 'MESH' or obj.data.uv_layers.active is None:
+                continue
+            bm = bmesh.from_edit_mesh(obj.data)
+            name = TILES_UV if self.layout else obj.data.uv_layers.active.name
+            uv = bm.loops.layers.uv.get(name)
+            if uv is None:
+                continue
+            faces = [f for f in bm.faces if not f.hide]
+            if not self.layout and any(f.select for f in faces):
+                faces = [f for f in faces if f.select]
+            tiles_map = name == TILES_UV
+            tl = bm.faces.layers.int.get(TILE_ATTR)
+            a, b, c = heal(faces, uv, tl, tiles_map)
+            found, moved, left = found + a, moved + b, left + c
+            w = weld(faces, uv, tl if tiles_map else None)
+            welded += w
+            if b or w:
+                bmesh.update_edit_mesh(obj.data, loop_triangles=False, destructive=False)
+        return found, moved, left, welded
 
 
 def register():

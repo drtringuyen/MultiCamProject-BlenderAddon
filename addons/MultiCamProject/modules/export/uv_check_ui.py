@@ -31,9 +31,9 @@ def state(obj):
     rep = hit[1]
     if obj.mode != 'EDIT' and uv_check.is_stale(obj):     # Edit Mode: the last counts
         return 'STALE', rep
-    if rep.fix_count():
-        return 'FIX', rep
-    if rep.note_count():
+    if rep.fix_count(tiles.UV_FINAL):           # the layout only: uv_normal is kept up to
+        return 'FIX', rep                       # date by Update Paint UV
+    if rep.note_count(tiles.UV_FINAL):
         return 'NOTE', rep
     return 'OK', rep
 
@@ -44,7 +44,7 @@ def _color_get(self):
         return GREY
     st, rep = state(obj)
     if st == 'STALE':
-        return AMBER if rep.fix_count() else GREY
+        return AMBER if rep.fix_count(tiles.UV_FINAL) else GREY
     return {'NONE': GREY, 'FIX': AMBER, 'NOTE': BLUE, 'OK': GREEN}[st]
 
 
@@ -57,14 +57,14 @@ def button_text(obj):
     st, rep = state(obj)
     if st == 'NONE':
         return "UV Check", 'VIEWZOOM'
-    n = rep.fix_count()
+    n = rep.fix_count(tiles.UV_FINAL)
     if st == 'STALE':
         return (f"UV Check · {n} to fix · mesh changed, check again" if n
                 else "UV Check · mesh changed, check again"), 'FILE_REFRESH'
     if st == 'FIX':
         return f"UV Check · {n} to fix", 'ERROR'
     if st == 'NOTE':
-        return f"UV Check · {rep.note_count()} notes", 'INFO'
+        return f"UV Check · {rep.note_count(tiles.UV_FINAL)} notes", 'INFO'
     return "UV OK", 'CHECKMARK'
 
 
@@ -86,11 +86,12 @@ def draw_button(layout, context, obj):
         r.operator("multicamproject.uv_check_run", text="", icon='FILE_REFRESH')
     if is_open:
         draw_report(layout.column(), obj)
-    draw_step_row(layout, obj)
 
 
 def draw_report(layout, obj):
-    """The whole report, in the panel under the button."""
+    """The layout's report, in the panel under the button: what is wrong (counts), then
+    [Fix All] [Heal Torn UVs], and Off its tile with [Select] [Split to Tile]. The paint
+    UV (uv_normal) is not shown: Update Paint UV keeps it in step with the layout."""
     hit = uv_check._cache.get(obj.name)
     if hit is None:
         layout.label(text="Not checked")
@@ -99,35 +100,59 @@ def draw_report(layout, obj):
     head = layout.row()
     head.label(text=f"{_ago(rep.when)} · {rep.seconds:.1f} s", icon='TIME')
     head.operator("multicamproject.uv_check_close", text="", icon='X')
-    cls = MULTICAMPROJECT_OT_UVCheck
-    for uv in (tiles.UV_FINAL, uv_check.PAINT_UV):
-        cats = rep.maps.get(uv)
-        if cats is None:
-            continue
-        box = layout.box()
-        box.label(text=uv_check.MAP_LABEL[uv],
-                  icon='UV' if uv == tiles.UV_FINAL else 'BRUSH_DATA')
-        fixes = [c for c in cats if c.kind == uv_check.FIX]
-        notes = [c for c in cats if c.kind == uv_check.NOTE]
-        if not fixes:
-            box.label(text="Nothing to fix", icon='CHECKMARK')
-        for c in fixes:
-            cls._draw_cat(box, uv, c)
-        if uv == uv_check.PAINT_UV:
-            r = box.row()
-            r.scale_y = 1.2
-            r.operator("multicamproject.update_paint_uv", icon='BRUSH_DATA',
-                       text="Update Paint UV" + ("" if fixes else " (nothing to repair)"))
-            r.enabled = bool(fixes) and not obj.multicamproject_bake.locked
-            hint = box.row()
-            hint.active = False
-            hint.label(text="Only the broken faces get a new place - the rest keeps its "
-                            "painting", icon='INFO')
-        if notes:
-            col = box.column(align=True)
-            col.active = False
-            for c in notes:
-                cls._draw_note(col, uv, c, obj)
+    cats = rep.maps.get(tiles.UV_FINAL)
+    if cats is None:
+        layout.label(text="No uv_tiles")
+        return
+    box = layout.box()
+    box.label(text=uv_check.MAP_LABEL[tiles.UV_FINAL], icon='UV')
+    locked = obj.multicamproject_bake.locked
+    fixable = [c for c in cats if c.kind == uv_check.FIX and c.key != "OFF_TILE"
+               and c.count()]
+    col = box.column(align=True)
+    if not fixable:
+        col.label(text="Nothing folded, collapsed or overlapping", icon='CHECKMARK')
+    for c in fixable:
+        row = col.row()
+        row.label(text=c.label, icon='ERROR')
+        bits = []
+        if c.groups:
+            bits.append(f"{len(c.groups)} groups")
+        if c.tiny:
+            bits.append(f"{len(c.tiny)} tiny")
+        row.label(text=" + ".join(bits) + f" · {c.area_pct:.2f}%")
+    row = box.row(align=True)
+    row.scale_y = 1.3
+    row.enabled = not locked
+    b = row.row(align=True)
+    b.enabled = bool(fixable)
+    b.operator("multicamproject.uv_fix_all", text="Fix All", icon='CHECKMARK',
+               depress=bool(fixable))
+    if hasattr(bpy.types, "MULTICAMPROJECT_OT_heal_torn_uv"):
+        row.operator("multicamproject.heal_torn_uv", text="Heal Torn UVs",
+                     icon='AUTOMERGE_OFF').layout = True
+    hint = box.row()
+    hint.active = False
+    hint.label(text="What Fix All cannot fix stays selected - delete it (X) and start "
+                    "that spot over", icon='INFO')
+    off = rep.get(tiles.UV_FINAL, "OFF_TILE")
+    if off is not None and off.count():
+        r = box.row(align=True)
+        r.label(text=f"{off.label}: {off.count()} groups · {off.area_pct:.2f}%", icon='ERROR')
+        op = r.operator("multicamproject.uv_check_select", text="Select")
+        op.uv, op.key, op.index = tiles.UV_FINAL, "OFF_TILE", -1
+        s2 = r.row(align=True)
+        s2.enabled = not locked
+        s2.operator("multicamproject.uv_split_to_tile", text="Split to Tile",
+                    icon='UV_ISLANDSEL')
+    # the paint UV follows the layout: its broken faces get a new place, the rest keeps
+    # its painting (no categories of its own here)
+    paint = [c for c in rep.maps.get(uv_check.PAINT_UV, ()) if c.kind == uv_check.FIX
+             and c.count()]
+    r = layout.row()
+    r.enabled = bool(paint) and not locked
+    r.operator("multicamproject.update_paint_uv", icon='BRUSH_DATA',
+               text="Update Paint UV" if paint else "Update Paint UV (paint UV is fine)")
 
 
 def draw_status(layout, obj):

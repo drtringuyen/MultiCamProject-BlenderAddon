@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### UV Check: Layout only, Fix All, Split to Tile (2026-12-14)
+
+- The report shows the layout (uv_tiles) only, as counts - no Select / Step per row.
+- Fix All (blue): small broken islands unwrapped anew and packed on their tile, spots in
+  the big islands unwrapped with 3 rings of neighbours (border pinned); a step that leaves
+  more wrong faces is undone. What it cannot fix ends selected in Edit Mode - delete it
+  and start that spot over. Heal Torn UVs sits beside it (out of the U menu / 03 row).
+- Off its tile: [Select] [Split to Tile] - each piece split off (border marked as seam),
+  moved onto its own tile and left selected to put in place.
+- Update Paint UV stays as one button; the paint UV's own categories are not shown.
+
 ### Heal Torn UVs (2026-12-14)
 
 - New button under Project Pin Border (03, uvMesh row): faces whose corners sit in two
