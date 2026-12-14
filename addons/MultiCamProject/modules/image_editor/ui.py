@@ -291,10 +291,10 @@ class MULTICAMPROJECT_PT_Inpainting(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        from ...panels import object_ready
+        from ...panels import object_ready, tiles_merged
         obj = context.active_object
         return (object_ready(context) and obj.type == 'MESH'
-                and hasattr(obj, "multicamproject_bake"))
+                and hasattr(obj, "multicamproject_bake") and not tiles_merged(obj))
 
     def draw_header(self, context):
         self.layout.label(icon='ANCHOR_CENTER')

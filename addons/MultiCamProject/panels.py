@@ -58,6 +58,15 @@ class MULTICAMPROJECT_PT_Infos(bpy.types.Panel):
                          text_ctxt="extra-info-label")
 
 
+def tiles_merged(obj):
+    """A Texture Tiles object shows 05-06-07 Textures in place of 05, 06 and 07."""
+    from . import module_manager
+    if obj is None or not module_manager.is_loaded("export"):
+        return False
+    from .modules.export import tiles
+    return tiles.merged(obj)
+
+
 def object_ready(context):
     """The panels work on the active object - only while it is selected too: the buttons
     (05's bake and others) act on the selection, an active object alone is not part of it."""

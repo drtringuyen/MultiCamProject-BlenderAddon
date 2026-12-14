@@ -41,7 +41,7 @@ class MULTICAMPROJECT_PT_Linking(bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         if core.is_work_window(context.scene):
-            draw_work(layout, context)
+            draw_roles(layout, context)     # folders only: Send Back + Split Parts are in 03
             return
         draw_roles(layout, context)     # file-wide, set by hand before Setup File IO too
         layout = layout.column()
@@ -267,8 +267,7 @@ def _budget_block(row):
 
 
 def _draw_split(layout, context, obj):
-    """Split Parts (Export) of the work object, folded like a sub-panel - the same list and
-    buttons as Object Data > Split Parts."""
+    """Split Parts (Export) of the object, folded like a sub-panel (03 only)."""
     from ... import module_manager
     if obj is None or obj.type != 'MESH' or not module_manager.is_loaded("export"):
         return

@@ -149,8 +149,8 @@ class MULTICAMPROJECT_PT_Baking(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        from ...panels import object_ready
-        return object_ready(context)
+        from ...panels import object_ready, tiles_merged
+        return object_ready(context) and not tiles_merged(context.active_object)
 
     def draw_header(self, context):
         self.layout.label(icon='RENDER_STILL')
@@ -464,8 +464,9 @@ class MULTICAMPROJECT_PT_GenerateNormal(bpy.types.Panel):
 
     @classmethod
     def poll(cls, context):
-        from ...panels import object_ready
-        return object_ready(context) and context.active_object.type == 'MESH'
+        from ...panels import object_ready, tiles_merged
+        return (object_ready(context) and context.active_object.type == 'MESH'
+                and not tiles_merged(context.active_object))
 
     def draw_header(self, context):
         from ... import steps

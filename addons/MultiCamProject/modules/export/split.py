@@ -506,27 +506,9 @@ class MULTICAMPROJECT_OT_SplitFromVertexGroups(bpy.types.Operator):
 
 # ---------------------------------------------------------------- panel
 
-class MULTICAMPROJECT_PT_SplitParts(bpy.types.Panel):
-    """Object Data, under Vertex Groups"""
-    bl_label = "Split Parts (Export)"
-    bl_idname = "MULTICAMPROJECT_PT_split_parts"
-    bl_space_type = 'PROPERTIES'
-    bl_region_type = 'WINDOW'
-    bl_context = "data"
-    bl_order = 1
-
-    @classmethod
-    def poll(cls, context):
-        obj = context.object
-        return obj is not None and obj.type == 'MESH'
-
-    def draw(self, context):
-        draw_parts(self.layout, context, context.object)
-
-
 def draw_parts(layout, context, obj):
-    """The Split Parts list + buttons for `obj` (Object Data, and the work window's IO
-    Folders & Collections)."""
+    """The Split Parts list + buttons for `obj` - drawn in 03 only (the work window's or
+    the main file's), 09 shows a summary line."""
     from . import tiles
     tiled = tiles.is_on(obj)
     edit = obj.mode == 'EDIT' and context.edit_object == obj
@@ -583,8 +565,7 @@ def draw_parts(layout, context, obj):
 
 _classes = (MULTICAMPROJECT_OT_SplitAdd, MULTICAMPROJECT_OT_SplitAssign,
             MULTICAMPROJECT_OT_SplitSelect, MULTICAMPROJECT_OT_SplitDelete,
-            MULTICAMPROJECT_OT_SplitSelectOverlaps, MULTICAMPROJECT_OT_SplitFromVertexGroups,
-            MULTICAMPROJECT_PT_SplitParts)
+            MULTICAMPROJECT_OT_SplitSelectOverlaps, MULTICAMPROJECT_OT_SplitFromVertexGroups)
 
 
 def register():

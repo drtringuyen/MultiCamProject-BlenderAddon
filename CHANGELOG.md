@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Texture Tiles v2: UV Check, Update Paint UV, 05-06-07 Textures (2026-12-14)
+
+- UV Check (03, Texture Tiles box): checks uv_tiles and uv_normal for Folded, Overlapping,
+  Collapsed, Off its tile / Outside 0-1, plus notes (Stretched, Uneven tiles). Counted in
+  groups of faces, tiny groups apart. Grey / amber / blue / green swatch; the popup selects
+  a category or steps through it group by group (the stepping row stays in the panel).
+  04 and 05-06-07 always show a line while something is to fix.
+- Update Paint UV: only the faces UV Check flags on uv_normal get a new place (their uv_tiles
+  shape when healthy, else unwrapped, at the paint UV's pixels per metre), packed around the
+  rest LOCKED - every other face keeps its UV exactly, so its painting stays.
+- Fix All Tiny (uv_tiles): unwrap the tiny folded / collapsed groups with a pinned ring.
+- Auto Layout (was Arrange UV on Tiles) repacks uv_tiles' own shapes (hand edits stay) with
+  Even Density; Auto Layout Selected (Edit Mode); Match Tiles.
+- The "Work on" switch is gone: a warning when uv_normal is the active map, Edit uv_tiles.
+- A tiled object shows one panel, 05-06-07 Textures (05, 06, 07 folds + every tile's ALB_ /
+  NOR_ with Bake|Load) - 07's whole-object rows that could not Load a tile are gone. The
+  old panels come back with Advanced > One texture for the whole object (debug).
+- Split Parts only in 03 (the main file's or the work window's); the Object Data panel is
+  removed, 09 shows one line, IO in a work window shows the folders only.
+
 ### Texture Tiles: the layout map is uv_tiles (2026-12-14)
 
 - uv_final is now called uv_tiles (the artists' map; the FBX still gets it as uv_normal).

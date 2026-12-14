@@ -41,6 +41,12 @@ def is_on(obj):
     return bool(obj is not None and obj.type == 'MESH' and t is not None and t.enabled)
 
 
+def merged(obj):
+    """05-06-07 Textures (one panel) in place of 05, 06 and 07: a tiled object, unless its
+    whole-object textures are shown for debugging."""
+    return is_on(obj) and not tiles_of(obj).whole_object
+
+
 # ---------------------------------------------------------------- properties
 
 _enum_cache = {}        # keep the item strings alive (Blender reads them later)
@@ -211,6 +217,11 @@ class MULTICAMPROJECT_PG_Tiles(bpy.types.PropertyGroup):
                                 description="Each tile's ALB_ / NOR_: Bake | Load, show, "
                                             "inpaint, export")
     note: StringProperty()          # the last build's message ('' = fine)
+    whole_object: BoolProperty(
+        name="One texture for the whole object (debug)", default=False,
+        description="Show 05 / 06 / 07 for the object's own ALB_ / NOR_ on uv_normal again "
+                    "(the textures the Processing view and the tiles are made from). Debug "
+                    "only: the tiles are what is exported")
     show_3d: BoolProperty(name="Tiles in 3D View", default=True,
                           description="Tint the faces by their tile's color (Object Mode)",
                           update=_overlay_changed)
@@ -491,9 +502,10 @@ def _pack(context, obj, faces, spread, rotate):
             uvs.remove(uvs[UNWRAP_TMP])
 
 
-def _fit(context, obj, faces, uv_normal, lf):
+def _fit(context, obj, faces, uv_normal, lf, even=True):
     """The islands of `faces` exactly as uv_normal has them, packed to fill 0-1: each is only
-    moved and turned by 90 degrees, all of them scaled by the same amount. Per loop."""
+    moved and turned by 90 degrees. even: each island first scaled to the same pixels per
+    metre (its own uniform scale, the shape stays exact); else all by the same amount."""
     own, n = _islands(obj.data, uv_normal, faces)
     loops = np.nonzero(faces[lf])[0]
     isl = own[lf[loops]]
@@ -505,6 +517,24 @@ def _fit(context, obj, faces, uv_normal, lf):
 
     c0 = centre(src)
     rel = src - c0[isl]
+    if even and n > 1:
+        from . import uv_check
+        m = uv_check._Mesh(obj.data)
+        full = uv_normal.astype(np.float64)
+        auv = np.abs(m.face_area_uv(full))
+        fsel = np.nonzero(faces)[0]
+        f_isl = own[fsel]
+        a3 = np.bincount(f_isl, m.area3[fsel], n)
+        au = np.bincount(f_isl, auv[fsel], n)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            dens = np.sqrt(au / a3)
+        ok = np.isfinite(dens) & (dens > 0)
+        if ok.any():
+            o = np.argsort(dens[ok])
+            cw = np.cumsum(a3[ok][o])
+            target = dens[ok][o][min(np.searchsorted(cw, cw[-1] * 0.5), len(o) - 1)]
+            s = np.where(ok, target / np.where(ok, dens, 1.0), 1.0)
+            rel = rel * s[isl][:, None]
     # apart from each other, or Pack Islands would move neighbours as one
     cols = int(np.ceil(np.sqrt(n)))
     step = 2.2 * max(float(np.abs(rel).max()), 1e-6)
@@ -539,9 +569,11 @@ def _fit(context, obj, faces, uv_normal, lf):
     return out
 
 
-def unwrap_tiles(context, obj, only=None):
-    """Each tile's islands from uv_normal, in exactly that shape, packed to fill 0-1 on
-    their tile in uv_tiles. `only`: one tile index. Object Mode. Returns a message."""
+def unwrap_tiles(context, obj, only=None, even=True):
+    """Each tile's islands, in exactly their shape, packed to fill 0-1 on their tile in
+    uv_tiles: the first time from uv_normal, after that from uv_tiles itself (the artists'
+    shapes stay, only places change). even: every island at the tile's pixels per metre.
+    `only`: one tile index. Object Mode. Returns a message."""
     if obj.mode != 'OBJECT':
         raise RuntimeError("Object Mode needed")
     t = tiles_of(obj)
@@ -551,6 +583,8 @@ def unwrap_tiles(context, obj, only=None):
     me = obj.data
     if me.uv_layers.get("uv_normal") is None:
         raise RuntimeError("No uv_normal to take the islands from")
+    adopt_legacy(obj)
+    existed = me.uv_layers.get(UV_FINAL) is not None
     make_uv_tiles(obj)
     ft, over = write_tile_attr(obj)
     uvs = me.uv_layers
@@ -568,7 +602,7 @@ def unwrap_tiles(context, obj, only=None):
     done = []
     try:
         uv = _final_uv(me)
-        uv_normal = _layer_uv(me, "uv_normal")
+        source = uv.copy() if existed else _layer_uv(me, "uv_normal")
         for coll in ("vertices", "edges", "polygons"):
             getattr(me, coll).foreach_set("hide", np.zeros(len(getattr(me, coll)), dtype=bool))
         from ..baking.engine import selection
@@ -582,7 +616,7 @@ def unwrap_tiles(context, obj, only=None):
                     if not faces.any():
                         continue
                     loops = faces[lf]
-                    uv[loops] = _fit(context, obj, faces, uv_normal, lf)[loops]
+                    uv[loops] = _fit(context, obj, faces, source, lf, even)[loops]
                     uv[loops, 0] += k
                     done.append(t.tiles[k].name)
         uvs[UV_FINAL].uv.foreach_set("vector", uv.ravel())
@@ -939,13 +973,27 @@ class MULTICAMPROJECT_OT_TileMove(bpy.types.Operator):
 
 
 class MULTICAMPROJECT_OT_TileRebuild(bpy.types.Operator):
-    """Take the islands of uv_normal in exactly their shape and pack them onto the tile their
-    split part is on (uv_tiles). Hand edits of uv_tiles are replaced"""
+    """Auto Layout: pack every island of uv_tiles again onto the tile its split part is on.
+    The islands keep their shape exactly (your hand edits stay); their places change. Even
+    Density first scales each island to the tile's pixels per metre"""
     bl_idname = "multicamproject.tile_rebuild"
-    bl_label = "Arrange UV on Tiles"
+    bl_label = "Auto Layout"
     bl_options = {'REGISTER', 'UNDO'}
 
     index: IntProperty(default=-1, options={'SKIP_SAVE'})      # -1 = every tile
+    even: BoolProperty(name="Even Density", default=True,
+                       description="Scale each island to the tile's pixels per metre first")
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(
+            self, title="Auto Layout", confirm_text="Auto Layout", width=380)
+
+    def draw(self, context):
+        col = self.layout.column()
+        col.label(text=("Every island of this tile" if self.index >= 0 else
+                        "Every island of every tile") + " gets a new place.", icon='UV')
+        col.label(text="Shapes stay exactly as they are; places change.")
+        col.prop(self, "even")
 
     @classmethod
     def poll(cls, context):
@@ -954,8 +1002,8 @@ class MULTICAMPROJECT_OT_TileRebuild(bpy.types.Operator):
     @classmethod
     def description(cls, context, props):
         if props.index >= 0:
-            return ("Take this tile's islands from uv_normal in exactly their shape and pack "
-                    "them onto the tile (uv_tiles). Hand edits of this tile are replaced")
+            return ("Auto Layout this tile: its islands packed again onto the tile, shapes "
+                    "kept exactly, places changed")
         return cls.__doc__
 
     def execute(self, context):
@@ -967,7 +1015,8 @@ class MULTICAMPROJECT_OT_TileRebuild(bpy.types.Operator):
         settle(obj)                     # a shown tile: the normal layout first
         try:
             self.report({'INFO'}, unwrap_tiles(context, obj,
-                                               None if self.index < 0 else self.index))
+                                               None if self.index < 0 else self.index,
+                                               self.even))
         except RuntimeError as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
@@ -1157,10 +1206,14 @@ def draw_tiles(layout, context, obj):
         box.label(text="One texture for the whole object", icon='INFO')
         return
     head.prop(t, "show_overlay", text="", icon='OVERLAY')
-    if obj.data.uv_layers.get(UV_FINAL) is not None:
-        row = box.row(align=True)
-        row.label(text="Work on", icon='GROUP_UVS')
-        row.prop(t, "work_uv", expand=True)
+    uvs = obj.data.uv_layers
+    if uvs.get(UV_FINAL) is not None and uvs.active is not None \
+            and uvs.active.name != UV_FINAL:
+        # the guard: uv_normal is the paint UV - edits there move the painting
+        warn = box.row(align=True)
+        warn.label(text=f"{uvs.active.name} is active: that is the paint UV - your layout "
+                        "is uv_tiles", icon='ERROR')
+        warn.operator("multicamproject.uv_edit_tiles", text="Edit uv_tiles", icon='UV')
     from ..baking import common
     res = common.resolution(obj, context.scene)
     counts = _tile_counts(obj)
@@ -1200,22 +1253,33 @@ def draw_tiles(layout, context, obj):
         row.operator("multicamproject.tile_remove", text="", icon='X').index = i
     row = box.row(align=True)
     row.operator("multicamproject.tile_add", icon='ADD')
-    row.operator("multicamproject.tile_rebuild", text="Arrange UV on Tiles", icon='UV').index = -1
+    row.operator("multicamproject.tile_rebuild", text="Auto Layout (all tiles)",
+                 icon='UV').index = -1
     used = len(counts) if counts else len(t.tiles)
     box.label(text=f"{used} textures of {res // 1024}K - parts pick their tile above",
               icon='TEXTURE')
-    box.label(text="05 / 07 / Finalize bake what is outdated: the whole object (uv_normal), "
-                   "then each tile (uv_tiles)", icon='INFO')
+    if uvs.get(UV_FINAL) is not None:
+        from . import uv_check_ui
+        uv_check_ui.draw_button(box, context, obj)
+        tools = box.row(align=True)
+        sel = tools.row(align=True)
+        sel.enabled = obj.mode == 'EDIT'
+        sel.operator("multicamproject.uv_auto_layout_selected", text="Auto Layout Selected",
+                     icon='UV_ISLANDSEL')
+        tools.operator("multicamproject.uv_match_tiles", text="Match Tiles", icon='FULLSCREEN_EXIT')
     if obj.data.uv_layers.get(UV_FINAL) is None:
         box.label(text="uv_tiles not made yet", icon='ERROR')
     elif off:
         box.label(text="Not on their tile: " + ", ".join(
             f"{t.tiles[k].name} {n} faces" for k, n in sorted(off.items())
             if k < len(t.tiles)) + " - Arrange UV (or move them by hand)", icon='ERROR')
-    if obj.data.uv_layers.get(UV_FINAL) is not None:
-        draw_tile_textures(box, context, obj)
     if t.note:
         box.label(text=t.note, icon='ERROR')
+    if t.whole_object:          # debug: 05 / 06 / 07 are the old ones - the tiles' rows here
+        if uvs.get(UV_FINAL) is not None:
+            draw_tile_textures(box, context, obj)
+        from . import textures_panel
+        textures_panel.draw_advanced(box, obj)
 
 
 def _tile_counts(obj):

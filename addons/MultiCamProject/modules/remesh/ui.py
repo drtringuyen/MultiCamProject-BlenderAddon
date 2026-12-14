@@ -139,6 +139,7 @@ class MULTICAMPROJECT_PT_Remesh(bpy.types.Panel):
                 link_ui.draw_work(layout, context)
             else:
                 link_ui.draw_main(layout, context, obj)
+                link_ui._draw_split(layout, context, obj)      # Split Parts: only here
         if pending:         # decided at the end of 02 (a work window: just above)
             return
         if not wf.is_low_poly(obj):     # 2D Only Project: no low poly to edit

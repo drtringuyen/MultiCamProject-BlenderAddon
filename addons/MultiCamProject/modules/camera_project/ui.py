@@ -100,6 +100,10 @@ class MULTICAMPROJECT_PT_CameraProject(bpy.types.Panel):
         layout, _open = gate.step_box(self.layout, context, 4)
         obj = context.active_object
         d = core.data(obj)
+        from ... import module_manager
+        if module_manager.is_loaded("export"):     # Texture Tiles: the UV Check, always
+            from ..export import uv_check_ui
+            uv_check_ui.draw_status(layout, obj)
 
         mod = core.get_modifier(obj)
         if mod is None or mod.node_group is None:

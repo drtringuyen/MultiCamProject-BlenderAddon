@@ -341,18 +341,18 @@ class MULTICAMPROJECT_PT_Export(bpy.types.Panel):
 
     @staticmethod
     def _draw_split(layout, context, per):
-        """Split Parts of the active EXPORT object, folded like a sub-panel - the same list
-        and buttons as Object Data > Split Parts."""
+        """The active EXPORT object's Split Parts, one read-only line: edited in 03."""
         obj = context.active_object
         if obj is None or obj.type != 'MESH' or obj.name not in per:
             return
-        from . import split
-        header, body = layout.panel("multicamproject_export_split", default_closed=False)
+        from . import split, tiles
         n = len(split.part_names(obj.data))
-        header.label(text=f"Split Parts · {obj.name}{f' · {n}' if n else ''}",
-                     icon='MOD_EXPLODE')
-        if body is not None:
-            split.draw_parts(body, context, obj)
+        text = f"{obj.name}: {n} parts" if n else f"{obj.name}: no Split Parts (one mesh)"
+        if tiles.is_on(obj):
+            text += f" in {len(tiles.tiles_of(obj).tiles)} tiles"
+        row = layout.row()
+        row.active = False
+        row.label(text=text + " · edit in 03", icon='MOD_EXPLODE')
 
     @staticmethod
     def _draw_active(layout, context, per):
