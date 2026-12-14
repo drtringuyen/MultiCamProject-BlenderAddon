@@ -460,6 +460,7 @@ _classes = (MULTICAMPROJECT_OT_UVCheckRun, MULTICAMPROJECT_OT_UVCheck,
 
 
 def register():
+    uv_check.register()
     for c in _classes:
         bpy.utils.register_class(c)
     bpy.types.Scene.multicamproject_uvcheck_color = bpy.props.FloatVectorProperty(
@@ -474,3 +475,4 @@ def unregister():
     _step.clear()
     _open.clear()
     uv_check.forget()
+    uv_check.unregister()

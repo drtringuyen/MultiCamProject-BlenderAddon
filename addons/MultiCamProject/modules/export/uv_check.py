@@ -505,13 +505,57 @@ def _edit_topo(obj):
     return (len(bm.verts), len(bm.edges), len(bm.faces))
 
 
+_gen = [0]          # bumped whenever a mesh changes (depsgraph, undo, file load)
+_stale_memo = {}    # obj name -> (generation, mesh pointer, stale?) - the panel redraws
+                    # often; hashing 2 UV maps each time cost ~37 ms on a 55K-face mesh
+
+
+@bpy.app.handlers.persistent
+def bump(*_args):
+    _gen[0] += 1
+
+
+@bpy.app.handlers.persistent
+def _on_depsgraph(scene, depsgraph):
+    for u in depsgraph.updates:
+        if u.is_updated_geometry and isinstance(u.id, (bpy.types.Mesh, bpy.types.Object)):
+            _gen[0] += 1
+            return
+
+
 def is_stale(obj):
     hit = _cache.get(obj.name)
     if hit is None:
         return True
     if obj.mode == 'EDIT':
         return True
-    return hit[0] != _key(obj, obj.data)
+    me = obj.data
+    memo = _stale_memo.get(obj.name)
+    if memo is not None and memo[0] == _gen[0] and memo[1] == me.as_pointer() \
+            and memo[2] is hit:
+        return memo[3]
+    stale = hit[0] != _key(obj, me)
+    _stale_memo[obj.name] = (_gen[0], me.as_pointer(), hit, stale)
+    return stale
+
+
+_HANDLERS = (("depsgraph_update_post", _on_depsgraph), ("undo_post", bump),
+             ("redo_post", bump), ("load_post", bump))
+
+
+def register():
+    for name, fn in _HANDLERS:
+        lst = getattr(bpy.app.handlers, name)
+        if fn not in lst:
+            lst.append(fn)
+
+
+def unregister():
+    for name, fn in _HANDLERS:
+        lst = getattr(bpy.app.handlers, name)
+        if fn in lst:
+            lst.remove(fn)
+    _stale_memo.clear()
 
 
 def run(obj, scene=None):
@@ -559,6 +603,7 @@ def _run(obj, me, scene, t0):
 
 
 def forget(name=None):
+    _gen[0] += 1
     if name is None:
         _cache.clear()
     else:

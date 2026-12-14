@@ -18,6 +18,9 @@
 - The UV Check button no longer turns blue when open; a wide colour swatch carries the
   state: green under 5% of the surface wrong, orange 5-20%, red above 20% (the button
   turns red too).
+- Faster panel: the UV Check button hashed both UV maps on every redraw to see if its
+  result was outdated (~37 ms on a 55K-face mesh); now only after the mesh changed
+  (depsgraph / undo / load) - 0.6 ms.
 
 ### Heal Torn UVs (2026-12-14)
 
