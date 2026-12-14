@@ -516,7 +516,7 @@ def _tile_triangles(obj, w, h, k):
     uvs = np.empty(len(me.loops) * 2, dtype=np.float32)
     uv.data.foreach_get("uv", uvs)
     uvs = uvs.reshape(-1, 2)
-    uvs[:, 0] -= k
+    uvs[:, 0] -= k - tiles.current_shift(obj)     # a tile shown in Edit Mode moved them
     tris = uvs[loops].reshape(n, 3, 2)
     vidx = np.empty(len(me.loops), dtype=np.int32)
     me.loops.foreach_get("vertex_index", vidx)

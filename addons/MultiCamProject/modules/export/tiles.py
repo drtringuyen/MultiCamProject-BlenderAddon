@@ -604,6 +604,148 @@ def shift_tiles(obj, old_index):
     me.update()
 
 
+# ---------------------------------------------------------------- one tile under its image
+
+# The Image Editor draws an image on 0-1 only. Showing tile k's ALB_ / NOR_ in Edit Mode moves
+# ALL of uv_final by -k so that tile sits on its image; leaving Edit Mode moves it back.
+# Bakes, stamps and checks only ever see the normal layout. How far it is moved is read
+# from the data (MCP_TILE against the face's u), never trusted from memory, so an undo in
+# Edit Mode cannot make it move twice.
+_view = {}          # obj name -> (tile shown on 0-1, mode it was shown in): the overlay
+
+
+def _shift_from(ft, cu):
+    """How many tiles uv_final is moved left: the median of (tile - floor(u)) over faces."""
+    if len(ft) == 0:
+        return 0
+    return int(np.round(np.median(ft - np.floor(cu))))
+
+
+def view_tile(obj, k):
+    """Edit Mode: move all of uv_final so tile k sits on 0-1. Returns the move (tiles) or
+    None when uv_final / MCP_TILE is missing."""
+    me = obj.data
+    bm = bmesh.from_edit_mesh(me)
+    uvl = bm.loops.layers.uv.get(UV_FINAL)
+    tl = bm.faces.layers.int.get(TILE_ATTR)
+    if uvl is None or tl is None:
+        return None
+    bm.faces.ensure_lookup_table()
+    n = len(bm.faces)
+    step = max(1, n // 4000)            # a sample tells the current move
+    ft, cu = [], []
+    for i in range(0, n, step):
+        f = bm.faces[i]
+        ls = f.loops
+        ft.append(f[tl])
+        cu.append(sum(l[uvl].uv.x for l in ls) / max(len(ls), 1))
+    d = k - _shift_from(np.array(ft, np.float64), np.array(cu, np.float64))
+    if d:
+        for f in bm.faces:
+            for l in f.loops:
+                l[uvl].uv.x -= d
+        bmesh.update_edit_mesh(me, loop_triangles=False, destructive=False)
+    return d
+
+
+def _current(me):
+    """(move in tiles, uv_final as (n, 2)) from the mesh data; move 0 unless nearly every
+    face is off by the same whole tile (faces moved by hand onto another square stay put)."""
+    att = me.attributes.get(TILE_ATTR)
+    if att is None or me.uv_layers.get(UV_FINAL) is None \
+            or len(att.data) != len(me.polygons) or not len(me.polygons):
+        return 0, None
+    uv = _final_uv(me)
+    lf = _loop_faces(me)
+    n = len(me.polygons)
+    cnt = np.maximum(np.bincount(lf, minlength=n), 1)
+    cu = np.bincount(lf, weights=uv[:, 0], minlength=n) / cnt
+    ft = np.empty(n, dtype=np.int32)
+    att.data.foreach_get("value", ft)
+    s = _shift_from(ft, cu)
+    if s and np.mean((ft - np.floor(cu)) == s) >= 0.9:
+        return s, uv
+    return 0, uv
+
+
+def current_shift(obj):
+    """How many tiles uv_final is moved left by a shown tile (mesh data: in Edit Mode call
+    obj.update_from_editmode() first). 0 = the normal layout."""
+    return _current(obj.data)[0]
+
+
+def settle(obj):
+    """Object Mode: uv_final back to its normal layout if a shown tile left it moved.
+    Returns the move undone (0 = nothing to do)."""
+    me = obj.data
+    s, uv = _current(me)
+    if s:
+        layer = me.uv_layers[UV_FINAL]
+        uv[:, 0] += s
+        layer.uv.foreach_set("vector", uv.ravel())
+        me.update()
+        _place_cache.pop(obj.name, None)
+        _drop_batches(obj.name)
+        print(f"[MultiCamProject] {obj.name}: uv_final moved back {s} tile(s)")
+    return s
+
+
+def _view_shift(obj):
+    """The tile the overlay puts on 0-1 (0 = the normal layout)."""
+    hit = _view.get(obj.name)
+    return hit[0] if hit and hit[1] == obj.mode else 0
+
+
+class MULTICAMPROJECT_OT_TileTexShow(bpy.types.Operator):
+    """Show this tile's texture in the Image / UV Editor and move all of uv_final so this
+    tile sits on the image (0-1), in Edit Mode to change it by hand. Leaving Edit Mode
+    puts the tiles back in place"""
+    bl_idname = "multicamproject.tile_tex_show"
+    bl_label = "Show Tile Texture"
+    bl_options = {'INTERNAL'}
+
+    object_name: StringProperty()
+    tile: IntProperty()
+    image_name: StringProperty()
+
+    def execute(self, context):
+        r = bpy.ops.multicamproject.show_image(image_name=self.image_name)
+        if 'FINISHED' not in r:
+            return {'CANCELLED'}
+        obj = bpy.data.objects.get(self.object_name)
+        if obj is None or not is_on(obj):
+            return {'FINISHED'}
+        if obj.mode not in {'OBJECT', 'EDIT'}:
+            return {'FINISHED'}         # painting etc.: just the image
+        if obj.data.uv_layers.get(UV_FINAL) is None:
+            return {'FINISHED'}
+        if obj.mode == 'OBJECT':
+            # the UVs themselves move (to edit them by hand): that is Edit Mode, which
+            # puts them back when you leave it
+            if obj.multicamproject_bake.locked:
+                return {'FINISHED'}
+            vl = context.view_layer
+            if vl.objects.get(obj.name) is None:
+                return {'FINISHED'}
+            vl.objects.active = obj
+            obj.select_set(True)
+            try:
+                bpy.ops.object.mode_set(mode='EDIT')
+            except RuntimeError as e:
+                self.report({'WARNING'}, f"Edit Mode not possible: {e}")
+                return {'FINISHED'}
+        obj.data.uv_layers.active = obj.data.uv_layers[UV_FINAL]
+        d = view_tile(obj, self.tile)
+        if d is None:
+            self.report({'WARNING'}, "uv_final or MCP_TILE missing - leave Edit Mode "
+                                     "once, then click again")
+            return {'FINISHED'}
+        _view[obj.name] = (self.tile, 'EDIT')
+        _drop_batches(obj.name)
+        _redraw()
+        return {'FINISHED'}
+
+
 # ---------------------------------------------------------------- MCP_TILE follows the parts
 
 _pending = set()
@@ -675,7 +817,16 @@ def _on_depsgraph(scene, depsgraph):
         if not u.is_updated_geometry:
             continue
         obj = u.id.original if isinstance(u.id, bpy.types.Object) else None
-        if obj is None or not is_on(obj) or obj.mode != 'OBJECT' or obj.name in _pending:
+        if obj is None or not is_on(obj) or obj.mode != 'OBJECT':
+            continue
+        if _view.get(obj.name, (0, ''))[1] == 'EDIT':
+            _view.pop(obj.name, None)
+        try:
+            if settle(obj):             # a tile was shown in Edit Mode: normal layout back
+                continue                # (its own update comes round again)
+        except Exception:       # noqa: BLE001 - mesh mid-change
+            pass
+        if obj.name in _pending:
             continue
         _drop_batches(obj.name)
         _place_cache.pop(obj.name, None)
@@ -789,6 +940,8 @@ class MULTICAMPROJECT_OT_TileRebuild(bpy.types.Operator):
         edit = obj.mode == 'EDIT'
         if edit:
             bpy.ops.object.mode_set(mode='OBJECT')
+        _view.pop(obj.name, None)
+        settle(obj)                     # a shown tile: the normal layout first
         try:
             self.report({'INFO'}, unwrap_tiles(context, obj,
                                                None if self.index < 0 else self.index))
@@ -900,9 +1053,10 @@ def _draw_tex_row(col, context, obj, k, x, kind):
     left.alert = st == 'outdated'
     if img is not None:
         left.alignment = 'LEFT'
-        left.operator("multicamproject.show_image", text=text,
-                      icon='IMAGE_RGB' if kind == 'ALB' else 'NORMALS_FACE',
-                      emboss=False).image_name = img.name
+        op = left.operator("multicamproject.tile_tex_show", text=text,
+                           icon='IMAGE_RGB' if kind == 'ALB' else 'NORMALS_FACE',
+                           emboss=False)
+        op.object_name, op.tile, op.image_name = obj.name, k, img.name
     else:
         left.label(text=text, icon='IMAGE_RGB' if kind == 'ALB' else 'NORMALS_FACE')
     right = split.row(align=True)
@@ -1227,9 +1381,11 @@ def _draw_uv():
     if v2d is None:
         return
     t = tiles_of(obj)
+    vs = _view_shift(obj)       # a shown tile sits on 0-1: the squares move with it
     x0, y0 = v2d.view_to_region(0.0, 0.0, clip=False)
     x1, y1 = v2d.view_to_region(1.0, 1.0, clip=False)
     sx, sy = x1 - x0, y1 - y0
+    x0 -= sx * vs
     off = np.array([x0, y0], np.float32)
     scl = np.array([sx, sy], np.float32)
     gpu.state.blend_set('ALPHA')
@@ -1358,7 +1514,8 @@ def _pixel_projection(region):
 _classes = (MULTICAMPROJECT_PG_Tile, MULTICAMPROJECT_PG_TilePart, MULTICAMPROJECT_PG_Tiles,
             MULTICAMPROJECT_OT_TileAdd, MULTICAMPROJECT_OT_TileRemove,
             MULTICAMPROJECT_OT_TileMove, MULTICAMPROJECT_OT_TileRebuild,
-            MULTICAMPROJECT_OT_TileTexExport, MULTICAMPROJECT_OT_TileTexRefresh)
+            MULTICAMPROJECT_OT_TileTexExport, MULTICAMPROJECT_OT_TileTexRefresh,
+            MULTICAMPROJECT_OT_TileTexShow)
 
 
 def register():
@@ -1387,6 +1544,7 @@ def unregister():
         bpy.app.timers.unregister(_run)
     _timer["on"] = False
     _pending.clear()
+    _view.clear()
     _drop_batches()
     del bpy.types.Object.multicamproject_tiles
     for c in reversed(_classes):

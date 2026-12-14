@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Texture Tiles: a tile's texture under its UVs (2026-12-14)
+
+- Clicking a tile's ALB_ / NOR_ row shows the image and moves all of uv_final so that tile sits
+  on 0-1 under it, in Edit Mode (from Object Mode it enters Edit Mode, uv_final active), so the
+  UVs can be edited against the texture.
+- Leaving Edit Mode puts the tiles back on their squares; the move is read from the data
+  (MCP_TILE against u), so undo and faces moved by hand are safe. Arrange UV on Tiles and the
+  tile Inpaint allow for a moved layout.
+
 ### Renaming the project with work files out (2026-12-11)
 
 - An object sent out to a work file keeps its old texture files when it is renamed (copies, not
