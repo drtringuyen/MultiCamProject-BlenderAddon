@@ -85,12 +85,14 @@ def draw_button(layout, context, obj):
     row.operator("multicamproject.uv_check", text="", emboss=False,
                  icon='DISCLOSURE_TRI_DOWN' if is_open else 'DISCLOSURE_TRI_RIGHT')
     sw = row.row(align=True)
-    sw.ui_units_x = 1
+    sw.ui_units_x = 4           # the colour says the state (Blender cannot tint a button)
     sw.enabled = False
     sw.prop(context.scene, "multicamproject_uvcheck_color", text="")
     text, icon = button_text(obj)
     st, _rep = state(obj)
-    row.operator("multicamproject.uv_check", text=text, icon=icon, depress=is_open)
+    b = row.row(align=True)
+    b.alert = st == 'FIX'       # red when there is work, never the pressed blue
+    b.operator("multicamproject.uv_check", text=text, icon=icon)
     if st != 'NONE':
         row.operator("multicamproject.uv_check_run", text="", icon='FILE_REFRESH')
     if not is_open:
