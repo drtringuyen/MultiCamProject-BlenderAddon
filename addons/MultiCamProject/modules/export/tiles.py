@@ -1232,9 +1232,105 @@ class MULTICAMPROJECT_OT_TileTexExportLoad(bpy.types.Operator):
         return {'FINISHED'}
 
 
+_TARGET_ITEMS = (('OVERRIDE', "Override", "Into 02.Overrides as the tile's override"),
+                 ('ASK', "Ask", "ALB_: a menu with the choices"),
+                 ('BAO', "Overwrite BAo_", "Over the tile's BAo_ (and its part of the BAo_)"),
+                 ('CANCEL', "Cancel", "Nothing happens"))
+
+
+def _tile_bao_path(scene, obj, k):
+    """Tile k's BAo_ file - BAo_<obj>_<tile>.png in the bake folder when it has none yet."""
+    from ..baking import common, tiles_bake
+    x = tiles_of(obj).tiles[k]
+    return (common.image_file(x.ba_image) if x.ba_image is not None else "") or \
+        common.texture_path(scene, tiles_bake.names(obj, k)[0])
+
+
+def _bao_patch_material(img):
+    """A temporary material: `img` through the tile's TILE_UV, as Emission."""
+    from ..baking import tiles_bake
+    mat = bpy.data.materials.new("MCP_TILE_BAO_TMP")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    uv = nt.nodes.new("ShaderNodeUVMap")
+    uv.uv_map = tiles_bake.TILE_UV
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = img
+    tex.extension = 'EXTEND'
+    em = nt.nodes.new("ShaderNodeEmission")
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    nt.links.new(uv.outputs["UV"], tex.inputs["Vector"])
+    nt.links.new(tex.outputs["Color"], em.inputs["Color"])
+    nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+    return mat
+
+
+def patch_bao(context, obj, k, tile_img):
+    """Tile k's faces in the object's BAo_ (uv_normal, the one MCP_ shows - its inpainted
+    copy when that is on) take `tile_img` (the tile's new BAo_): EEVEE renders the tile's
+    faces flat on uv_normal reading tile_img through the tile's UV, pasted over the old
+    pixels where they cover. Returns the file written, '' when the object has no BAo_."""
+    import numpy as np
+    from ..baking import common, engine, handmade, tiles_bake
+    from ..baking.normal import pngio
+    from ..tex_override.operators import MULTICAMPROJECT_OT_TexExportOverride as Exp
+    bao = common.bao_source(obj)
+    dst = common.image_file(bao) if bao is not None else ""
+    if not dst or not os.path.isfile(dst):
+        return ""
+    w, h = bao.size
+    if not w or w != h:
+        raise RuntimeError(f"{bao.name} is not square ({w}x{h})")
+    mat = _bao_patch_material(tile_img)
+    inner = tiles_bake._tile_prepare(obj, k)
+
+    def prepare(me):
+        if me is None:
+            return inner(None)
+        inner(me)
+        if len(me.materials):
+            for i in range(len(me.materials)):
+                me.materials[i] = mat
+        else:
+            me.materials.append(mat)
+    try:
+        px = engine.uv_render(context, obj, w, emit=False, prepare=prepare,
+                              flat_uv=common.UV_NORMAL)
+    finally:
+        bpy.data.materials.remove(mat)
+    a = px[..., 3:4].copy()
+    new = np.ascontiguousarray(px[..., :3])
+    del px
+    engine.to_srgb(new)
+    old = np.empty(w * h * bao.channels, np.float32)
+    bao.pixels.foreach_get(old)
+    old = old.reshape(h, w, bao.channels)[..., :3]
+    if bao.is_float and bao.colorspace_settings.name == 'sRGB':
+        old = np.ascontiguousarray(old)
+        engine.to_srgb(old)
+    rgb = np.ascontiguousarray(old * (1.0 - a) + new * a, dtype=np.float32)
+    del old, new, a
+    tmp = dst + ".tmp.png"
+    when = os.path.getmtime(dst)
+    try:
+        pngio.write_rgb8(tmp, rgb)
+        del rgb
+        Exp._replace(tmp, dst)
+        # an inpainted BAo_'s time is in every tile's ALB_ stamp: only tile k changed (its
+        # ALB_ is outdated by its own stamp), the other tiles stay current
+        os.utime(dst, (when, when))
+    finally:
+        if os.path.isfile(tmp):
+            os.remove(tmp)
+    handmade._reload_file(dst)
+    return dst
+
+
 class MULTICAMPROJECT_OT_TileTexExport(bpy.types.Operator):
     """Write this tile texture as you see it into 02.Overrides (<name>.png) - pick Load to
-    use it from there. An older file there goes to the Recycle Bin"""
+    use it from there. An older file there goes to the Recycle Bin. ALB_: a menu also
+    offers to overwrite the tile's BAo_ with it"""
     bl_idname = "multicamproject.tile_tex_export"
     bl_label = "Tile Texture to 02.Overrides"
     bl_options = {'REGISTER'}
@@ -1242,16 +1338,135 @@ class MULTICAMPROJECT_OT_TileTexExport(bpy.types.Operator):
     object_name: StringProperty(options={'SKIP_SAVE'})
     tile: IntProperty(options={'SKIP_SAVE'})
     kind: EnumProperty(items=_KIND_ITEMS, options={'SKIP_SAVE'})
+    target: EnumProperty(items=_TARGET_ITEMS, default='OVERRIDE', options={'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, context, props):
+        if props.target == 'CANCEL':
+            return "Nothing happens"
+        if props.target == 'BAO':
+            return ("Replace the tile's BAo_ with this ALB_ as you see it, and paste it into "
+                    "the object's BAo_ (uv_normal) on the tile's faces - old files to the "
+                    "Recycle Bin. The tile's ALB_ / NOR_ are outdated then")
+        if props.target == 'ASK' and props.kind == 'ALB':
+            return "Overwrite the tile's BAo_ with this ALB_, or write it into 02.Overrides (a menu asks)"
+        return cls.__doc__
+
+    def invoke(self, context, event):
+        if self.target == 'CANCEL':
+            return {'CANCELLED'}
+        if self.target != 'ASK' or self.kind != 'ALB':
+            if self.target == 'ASK':
+                self.target = 'OVERRIDE'
+            return self.execute(context)
+        return self._ask(context)
+
+    def _ask(self, context):
+        """[Overwrite BAo_<obj>_<tile>.png] [Override / Export ALB_... (02.Overrides)] [Cancel]."""
+        from ..baking import cache, tiles_bake
+        obj = bpy.data.objects.get(self.object_name)
+        if obj is None or _tile_image(obj, self.tile, 'ALB') is None:
+            self.report({'WARNING'}, "This tile has no texture yet")
+            return {'CANCELLED'}
+        scene, name, k = context.scene, obj.name, self.tile
+        bao = _tile_bao_path(scene, obj, k)
+        ovr = tiles_bake.override_path(scene, obj, k, 'ALB')
+        locked = "Locked - Unlock first" if obj.multicamproject_bake.locked else ""
+        choices = [('BAO', f"{'Overwrite' if cache.isfile(bao) else 'Write'} "
+                           f"{os.path.basename(bao)}", 'IMAGE_DATA', locked),
+                   ('OVERRIDE', f"{'Override' if ovr and cache.isfile(ovr) else 'Export'} "
+                                f"{os.path.basename(ovr) or 'ALB_'} (02.Overrides)", 'EXPORT',
+                    "" if ovr else "No Overrides folder set (Project Setup)")]
+        idname = self.bl_idname
+        title = tiles_bake.names(obj, k)[1]
+
+        def draw(menu, _context):
+            col = menu.layout.column()
+            for target, text, icon, why in choices:
+                r = col.row()
+                r.enabled = not why
+                op = r.operator(idname, text=text + (f"  ({why})" if why else ""), icon=icon)
+                op.object_name, op.tile, op.kind, op.target = name, k, 'ALB', target
+            r = col.row()
+            r.active = False
+            r.label(text="Writes the texture as Blender shows it now", icon='INFO')
+            col.separator()
+            op = col.operator(idname, text="Cancel", icon='CANCEL')
+            op.object_name, op.tile, op.kind, op.target = name, k, 'ALB', 'CANCEL'
+
+        context.window_manager.popup_menu(draw, title=f"{title}: where to?", icon='QUESTION')
+        return {'CANCELLED'}
+
+    def _to_bao(self, context, obj, img):
+        """The tile's ALB_ (as shown) over its BAo_k, stamped current (not baked again); the
+        object's BAo_ patched on the tile's faces; the tile's ALB_ outdated."""
+        from ..baking import cache, common, engine, handmade, tiles_bake
+        from ..tex_override.operators import MULTICAMPROJECT_OT_TexExportOverride as Exp
+        from ..tex_override.operators import write_shown
+        scene, k = context.scene, self.tile
+        if obj.multicamproject_bake.locked:
+            self.report({'WARNING'}, f"{obj.name} is Locked - Unlock first")
+            return {'CANCELLED'}
+        x = tiles_of(obj).tiles[k]
+        dst = os.path.normpath(_tile_bao_path(scene, obj, k))
+        tmp = None
+        try:
+            engine._check_length(dst)
+            tmp = write_shown(img, dst)
+            Exp._replace(tmp, dst)
+        except (OSError, RuntimeError) as e:
+            self.report({'ERROR'}, f"{os.path.basename(dst)}: {e}")
+            return {'CANCELLED'}
+        finally:
+            if tmp and os.path.isfile(tmp):
+                os.remove(tmp)
+        ba_name = tiles_bake.names(obj, k)[0]
+        ba = x.ba_image or bpy.data.images.get(ba_name)
+        if ba is None:
+            ba = bpy.data.images.load(dst, check_existing=False)
+            ba.name = ba_name
+        ba.colorspace_settings.name = 'sRGB'
+        engine.link_file(ba, dst)
+        handmade._reload_file(dst)
+        try:
+            from ..baking import owned
+            owned.add(scene, [dst])
+        except ImportError:
+            pass
+        x.ba_image = ba
+        x.ba_stamp = tiles_bake.ba_stamp(obj, k, scene)     # current: not baked over it
+        x.alb_stamp = ""                                    # ALB_ (then NOR_) outdated
+        patched = ""
+        try:
+            patched = patch_bao(context, obj, k, ba)
+        except Exception as e:      # the tile's BAo_ is written already: say what is missing
+            self.report({'WARNING'}, f"{os.path.basename(dst)} written, but the object's BAo_ "
+                                     f"was not patched: {e}")
+            cache.clear()
+            _redraw()
+            return {'FINISHED'}
+        cache.clear()
+        extra = f" + {os.path.basename(patched)} on its faces" if patched else ""
+        self.report({'INFO'}, f"{os.path.basename(dst)}{extra} written - bake the tile again")
+        _redraw()
+        return {'FINISHED'}
 
     def execute(self, context):
         from ..baking import cache, common, handmade, tiles_bake
         from ..tex_override.operators import MULTICAMPROJECT_OT_TexExportOverride as Exp
         from ..tex_override.operators import write_shown
+        if self.target == 'CANCEL':
+            return {'CANCELLED'}
         obj = bpy.data.objects.get(self.object_name)
         img = _tile_image(obj, self.tile, self.kind)
         if img is None:
             self.report({'WARNING'}, "This tile has no texture yet")
             return {'CANCELLED'}
+        if self.target == 'BAO':
+            if self.kind != 'ALB':
+                self.report({'WARNING'}, "Only ALB_ can overwrite BAo_")
+                return {'CANCELLED'}
+            return self._to_bao(context, obj, img)
         dst = tiles_bake.override_path(context.scene, obj, self.tile, self.kind)
         if not dst:
             self.report({'WARNING'}, "No Overrides folder set (Project Setup)")
@@ -1338,7 +1553,7 @@ def _draw_tex_row(col, context, obj, k, x, kind):
 
     def export(row):
         op = row.operator("multicamproject.tile_tex_export", text="", icon='EXPORT')
-        op.object_name, op.tile, op.kind = obj.name, k, kind
+        op.object_name, op.tile, op.kind, op.target = obj.name, k, kind, 'ASK'
 
     def refresh(row):
         op = row.operator("multicamproject.tile_tex_refresh", text="", icon='FILE_REFRESH')
