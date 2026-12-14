@@ -14,7 +14,7 @@ from mathutils import Quaternion
 
 from ..baking.common import UV_NORMAL
 
-_EDITABLE = (UV_NORMAL, "uv_final")     # the maps that may be laid out again
+_EDITABLE = (UV_NORMAL, "uv_tiles", "uv_final")     # the maps that may be laid out again
 _STEP = 3.0                             # distance between the spread-out islands
 
 

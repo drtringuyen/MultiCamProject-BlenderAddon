@@ -457,7 +457,7 @@ def start_reason(context):
 
 def _uv_triangles(obj, w, h, tile=-1):
     """(uv_normal triangles of obj in image pixels (n, 3, 2), UV island per triangle), or
-    None. `tile` >= 0: that Texture Tile's faces on uv_final, moved into 0-1."""
+    None. `tile` >= 0: that Texture Tile's faces on uv_tiles, moved into 0-1."""
     me = obj.data if obj.type == 'MESH' else None
     if me is not None and obj.mode == 'EDIT':
         obj.update_from_editmode()      # in Edit Mode the mesh's UV data reads empty
@@ -493,7 +493,7 @@ def _uv_triangles(obj, w, h, tile=-1):
 
 
 def _tile_triangles(obj, w, h, k):
-    """_uv_triangles of Texture Tile k: its faces' uv_final - (k, 0), Object Mode data."""
+    """_uv_triangles of Texture Tile k: its faces' uv_tiles - (k, 0), Object Mode data."""
     from ..export import tiles
     me = obj.data
     uv = me.uv_layers.get(tiles.UV_FINAL)

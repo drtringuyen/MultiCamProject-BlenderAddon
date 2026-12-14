@@ -308,7 +308,7 @@ def _is_ours(mat):
 
 # Texture Tiles' layout and the temporary maps of its unwrap / bake (export/tiles.py,
 # baking/tiles_bake.py): the add-on's own, never a scan UV
-TILE_UVS = ("uv_final", "MCP_TILE_UV", "MCP_TILE_UNWRAP")
+TILE_UVS = ("uv_tiles", "uv_final", "MCP_TILE_UV", "MCP_TILE_UNWRAP")    # uv_final: before 2026-12-14
 
 
 def ours_uv(name):
@@ -318,7 +318,7 @@ def ours_uv(name):
 
 def _scan_uv(obj, warnings):
     """The scan's UV map - the mesh's only one besides the addon's UV_camN, the bake
-    target uv_normal and Texture Tiles' uv_final."""
+    target uv_normal and Texture Tiles' uv_tiles."""
     uvs = [u for u in obj.data.uv_layers if not ours_uv(u.name)]
     if not uvs:
         warnings.append("Mesh has no UV map - original scan textures skipped")

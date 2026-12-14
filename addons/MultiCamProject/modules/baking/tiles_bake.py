@@ -1,14 +1,14 @@
 """Texture Tiles bakes (export/tiles.py): one ALB_ / NOR_ per tile, each at the object's
-full resolution, through uv_final.
+full resolution, through uv_tiles.
 
 Per tile k:
   BAo_<obj>_<tile>  the Original baked again onto the tile's faces only (Cycles Selected to
-                    Active into a temporary UV = uv_final shifted by -k: the other tiles fall
+                    Active into a temporary UV = uv_tiles shifted by -k: the other tiles fall
                     outside 0-1 and are not written) - full detail, not the processing BAo_
                     stretched (that one stays on uv_normal for the preview and the masks).
                     2D Only Project: the scan's own textures by EEVEE, the same way.
   ALB_<obj>_<tile>  MCP_ rendered by EEVEE on the tile (uv_render flattened on the shifted
-                    uv_final, the other tiles' faces deleted from the copy). MCP_'s BAo_ node
+                    uv_tiles, the other tiles' faces deleted from the copy). MCP_'s BAo_ node
                     reads BAo_k through the shifted UV for that moment; the photos keep their
                     own UVs, CMX / MSK keep uv_normal. Original route: a copy of BAo_k.
   NOR_<obj>_<tile>  high-pass of ALB_k.
@@ -26,7 +26,7 @@ import numpy as np
 
 from . import common, engine, fingerprint, jobs
 
-TILE_UV = "MCP_TILE_UV"         # uv_final - (k, 0): the tile in 0-1
+TILE_UV = "MCP_TILE_UV"         # uv_tiles - (k, 0): the tile in 0-1
 
 
 def _tiles():
@@ -86,13 +86,13 @@ def point_at(scene, obj, k, kind, path):
 
 
 def _tile_hash(obj, k):
-    """The tile's faces and their uv_final (hand edits count)."""
+    """The tile's faces and their uv_tiles (hand edits count)."""
     return _tiles().tile_hash(obj, k)
 
 
 def ba_stamp(obj, k, scene):
     """The mesh, the Bake Source and the Cage (fingerprint._source_list without uv_normal:
-    a tile bakes through uv_final), the tile's faces, the size. No time in it."""
+    a tile bakes through uv_tiles), the tile's faces, the size. No time in it."""
     parts = fingerprint._source_list(obj, cached=True)
     del parts[3]                    # the uv_normal checksum
     return repr([parts, _tile_hash(obj, k), common.resolution(obj, scene)])
@@ -161,13 +161,13 @@ def problem(obj):
     if not len(t.tiles):
         return "No tiles"
     if obj.data.uv_layers.get(tt.UV_FINAL) is None:
-        return "No uv_final yet"
+        return "No uv_tiles yet"
     _ft, over = tt.face_tiles(obj)
     if over:
         return f"{over} faces in two split parts - each face needs one tile (Select Overlaps)"
     off = tt.misplaced(obj)
     if off:
-        return (f"{sum(off.values())} faces of uv_final not on their tile ("
+        return (f"{sum(off.values())} faces of uv_tiles not on their tile ("
                 + ", ".join(t.tiles[k].name for k in sorted(off) if k < len(t.tiles))
                 + ") - Arrange UV on Tiles or move them")
     return ""
@@ -175,9 +175,9 @@ def problem(obj):
 
 # ---------------------------------------------------------------- mesh helpers
 
-def _shifted(uv_final, k):
-    uv = np.empty(len(uv_final.uv) * 2, np.float32)
-    uv_final.uv.foreach_get("vector", uv)
+def _shifted(uv_tiles, k):
+    uv = np.empty(len(uv_tiles.uv) * 2, np.float32)
+    uv_tiles.uv.foreach_get("vector", uv)
     uv = uv.reshape(-1, 2)
     uv[:, 0] -= k
     return uv
@@ -213,14 +213,14 @@ def _tile_prepare(obj, k, inner=None):
             inner(me)
         src = me.uv_layers.get(tt.UV_FINAL)
         if src is None:
-            raise RuntimeError("uv_final did not survive the modifiers")
+            raise RuntimeError("uv_tiles did not survive the modifiers")
         ft, _over = tt.face_tiles(obj, me)
         uv = _shifted(src, k)
         old = me.uv_layers.get(TILE_UV)
         if old is not None:
             me.uv_layers.remove(old)
-        # the copy's own uv_final becomes TILE_UV: a new map would be a ninth after the
-        # camera projection's UV_cam1-6 (Blender's limit is 8), and nothing reads uv_final
+        # the copy's own uv_tiles becomes TILE_UV: a new map would be a ninth after the
+        # camera projection's UV_cam1-6 (Blender's limit is 8), and nothing reads uv_tiles
         # in the render
         src.name = TILE_UV
         src.uv.foreach_set("vector", uv.ravel())
@@ -520,7 +520,7 @@ def image_slots(obj):
 
 
 def to_manifest(obj, scene):
-    """Send Back: the tiles as JSON - names, colors, the part map, uv_final's build record,
+    """Send Back: the tiles as JSON - names, colors, the part map, uv_tiles's build record,
     each tile's files and whether they are current here (stamps cannot travel: Receive
     stamps the current ones again in the main file)."""
     tt = _tiles()

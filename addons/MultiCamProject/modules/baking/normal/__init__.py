@@ -249,7 +249,7 @@ def generate_steps(context, obj, source, _whole=False):
         if not steps.nor_fresh(obj):
             yield jobs.Step("NOR_ of the whole object (uv_normal)", 0.0)
             yield from generate_steps(context, obj, source, _whole=True)
-        yield jobs.Step("Each tile (uv_final)", 0.0)
+        yield jobs.Step("Each tile (uv_tiles)", 0.0)
         secs = yield from tiles_bake.bake_steps(context, obj, albedo=True, normal=True)
         material.build(obj, context.scene)
         final.write_inputs(obj, context.scene)

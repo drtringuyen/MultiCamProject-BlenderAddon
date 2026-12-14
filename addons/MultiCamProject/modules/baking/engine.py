@@ -343,7 +343,7 @@ _OFFS = ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1))
 def _flat_group(flat_uv=common.UV_NORMAL):
     """GN: every face on its own, each corner at its uv_normal (u, v, 0) - the mesh laid out
     in UV space, every attribute kept. `flat_uv`: another UV map to lay it out by (a
-    Texture Tile's shifted uv_final)."""
+    Texture Tile's shifted uv_tiles)."""
     ng = bpy.data.node_groups.new(UV_TMP, 'GeometryNodeTree')
     ng.interface.new_socket("Geometry", in_out='INPUT', socket_type='NodeSocketGeometry')
     ng.interface.new_socket("Geometry", in_out='OUTPUT', socket_type='NodeSocketGeometry')
@@ -965,14 +965,14 @@ def bake_albedo_steps(context, obj, _whole=False):
     from . import tiles_bake
     if tiles_bake.is_on(obj) and not _whole:
         # Texture Tiles: the object's own ALB_ on uv_normal (the Baked view) when it is not
-        # current, then one ALB_ per tile through uv_final (only the ones not current)
+        # current, then one ALB_ per tile through uv_tiles (only the ones not current)
         from ... import steps
         t0 = time.perf_counter()
         steps.forget()
         if not steps.alb_fresh(obj):
             yield jobs.Step("ALB_ of the whole object (uv_normal)", 0.0)
             yield from bake_albedo_steps(context, obj, _whole=True)
-        yield jobs.Step("ALB_ of each tile (uv_final)", 0.0)
+        yield jobs.Step("ALB_ of each tile (uv_tiles)", 0.0)
         yield from tiles_bake.bake_steps(context, obj, albedo=True, normal=False)
         material.build(obj, context.scene)
         from . import tiles_view

@@ -485,7 +485,7 @@ def check_split(obj, scene):
 
 
 def check_tiles(obj, scene):
-    """Texture Tiles: uv_final current, one tile per face, every tile baked and current."""
+    """Texture Tiles: uv_tiles current, one tile per face, every tile baked and current."""
     from . import tiles
     if not tiles.is_on(obj):
         return []
@@ -498,7 +498,7 @@ def check_tiles(obj, scene):
     out = []
     off = tiles.misplaced(obj)
     if off:
-        out.append(Issue(obj.name, 'TILES', f"{sum(off.values())} faces of uv_final not on "
+        out.append(Issue(obj.name, 'TILES', f"{sum(off.values())} faces of uv_tiles not on "
                          "their tile (Arrange UV on Tiles or move them)", ERROR))
     st = tiles_bake.state(obj, scene)
     used = [(n, f, x) for n, f, x in st if x != 'empty']
@@ -521,7 +521,7 @@ def object_issues(obj, scene, plan):
         return names + check_handmade(obj) + check_mesh(obj) + check_split(obj, scene)
     from . import tiles
     uv = check_uv(obj)
-    if tiles.is_on(obj):            # the FBX gets uv_final's tiles, not uv_normal
+    if tiles.is_on(obj):            # the FBX gets uv_tiles's tiles, not uv_normal
         uv = [i for i in uv if i.code not in ('UV_BAD', 'UV_EXTRA')]
     return (names + check_materials(obj) + uv + check_color(obj, scene)
             + check_transform(obj) + check_mesh(obj) + check_textures(obj, scene)

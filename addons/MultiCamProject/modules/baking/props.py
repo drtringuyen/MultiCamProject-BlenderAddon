@@ -341,7 +341,7 @@ VIEW_ITEMS = (('PROJECTION', "Processing", "The Processing material (MCP_): the 
 
 
 VIEW_TILES = ('TILES', "Baked Tiles", "Texture Tiles: each tile's own ALB_ / NOR_ on "
-              "uv_final - what the export writes", 'UV', 2)
+              "uv_tiles - what the export writes", 'UV', 2)
 _VIEW_ITEMS_TILES = VIEW_ITEMS + (VIEW_TILES,)
 
 
@@ -364,7 +364,7 @@ def _get_obj_view(self):
 def _set_obj_view(self, value):
     """Clicking the toggle of the active object switches every selected mesh with it.
     Baked (1) shows the object's own ALB_ / NOR_ on uv_normal, Baked Tiles (2) each tile's
-    on uv_final (Texture Tiles objects; the others take it as Baked)."""
+    on uv_tiles (Texture Tiles objects; the others take it as Baked)."""
     from . import common, gn_final
     ctx = bpy.context
     objs = common.selected_meshes(ctx)

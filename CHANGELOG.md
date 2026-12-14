@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Texture Tiles: the layout map is uv_tiles (2026-12-14)
+
+- uv_final is now called uv_tiles (the artists' map; the FBX still gets it as uv_normal).
+- Old files: uv_final is renamed on load, on Receive from an older work file and on leaving
+  Edit Mode; data, edits and bake stamps stay.
+- Plan for Texture Tiles v2 in docs/PLAN_texture_tiles_v2.md.
+
 ### Texture Tiles: a tile's texture under its UVs (2026-12-14)
 
 - Clicking a tile's ALB_ / NOR_ row shows the image and moves all of uv_final so that tile sits

@@ -2,11 +2,11 @@
 
 The Split Parts (SPLIT_<name> face attributes) say which faces go together; each part sits
 on a tile, several parts may share one, faces in no part go to the first tile. A second UV
-map, uv_final, holds every tile side by side like UDIM: tile k (0-based) fills
+map, uv_tiles, holds every tile side by side like UDIM: tile k (0-based) fills
 u in [k, k+1], v in [0, 1]. uv_normal is not touched - projection, BAo_ and the paint
-masks keep working on it; only the final bakes go through uv_final (one 8K per tile).
+masks keep working on it; only the final bakes go through uv_tiles (one 8K per tile).
 
-uv_final is made once when the switch goes on: a copy of uv_normal, each tile's islands
+uv_tiles is made once when the switch goes on: a copy of uv_normal, each tile's islands
 kept in their uv_normal shape (moved, turned by 90 degrees, all scaled the same), packed to
 fill 0-1 on the tile. After that it is yours: edit it by hand ("Work on" picks the active
 UV map) or fit one tile / all tiles again with the buttons. Nothing redoes it by itself; a reorder only shifts
@@ -23,7 +23,8 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatVect
 
 from . import split
 
-UV_FINAL = "uv_final"
+UV_FINAL = "uv_tiles"           # the artists' layout; the FBX gets it as uv_normal
+LEGACY_UV = "uv_final"          # its name before 2026-12-14 (adopt_legacy renames it)
 UNWRAP_TMP = "MCP_TILE_UNWRAP"
 TILE_ATTR = "MCP_TILE"          # INT face attribute: the face's tile (baking/tiles_view)
 MAIN = "Main"
@@ -189,7 +190,7 @@ class MULTICAMPROJECT_PG_Tiles(bpy.types.PropertyGroup):
     work_uv: EnumProperty(
         name="Work on", description="The UV map you see and edit in the UV Editor (the "
         "active UV map). Bakes always use the right one",
-        items=((UV_FINAL, "uv_final", "The final layout: one 0-1 square per tile, side by "
+        items=((UV_FINAL, "uv_tiles", "The final layout: one 0-1 square per tile, side by "
                 "side. Edit it like any UV map; the Arrange UV buttons redo a tile", 'UV', 0),
                ("uv_normal", "uv_normal", "The processing UV: projection, BAo_ and the paint "
                 "masks", 'UV_DATA', 1)),
@@ -197,14 +198,14 @@ class MULTICAMPROJECT_PG_Tiles(bpy.types.PropertyGroup):
     enabled: BoolProperty(
         name="Texture Tiles",
         description="Bake this object into one texture per tile (one 8K each) instead of one "
-                    "texture. Parts pick their tile; uv_final is made and kept up to date",
+                    "texture. Parts pick their tile; uv_tiles is made and kept up to date",
         update=_toggled)
     tiles: CollectionProperty(type=MULTICAMPROJECT_PG_Tile)
     active: IntProperty()
     parts: CollectionProperty(type=MULTICAMPROJECT_PG_TilePart)
     next_uid: IntProperty(default=1)
     built: StringProperty()         # unused (old automatic builds); kept in the manifest
-    final_tiles: BoolProperty(default=True)     # Baked shows the tiles (uv_final), else
+    final_tiles: BoolProperty(default=True)     # Baked shows the tiles (uv_tiles), else
                                                 # the object's own ALB_ / NOR_ (uv_normal)
     show_textures: BoolProperty(name="Tile Textures", default=True,
                                 description="Each tile's ALB_ / NOR_: Bake | Load, show, "
@@ -214,11 +215,11 @@ class MULTICAMPROJECT_PG_Tiles(bpy.types.PropertyGroup):
                           description="Tint the faces by their tile's color (Object Mode)",
                           update=_overlay_changed)
     show_uv: BoolProperty(name="Tiles in UV Editor", default=True,
-                          description="Draw the tiles and their uv_final in the UV / Image "
+                          description="Draw the tiles and their uv_tiles in the UV / Image "
                                       "Editor", update=_overlay_changed)
     show_overlay: BoolProperty(
         name="Texture Tile", description="Show the tiles: their colors on the faces in the 3D "
-        "View, their squares and uv_final in the UV Editor",
+        "View, their squares and uv_tiles in the UV Editor",
         get=lambda s: s.show_3d or s.show_uv, set=_set_overlay)
 
 
@@ -290,7 +291,7 @@ def face_tiles(obj, me=None):
     return part_tile[own], over
 
 
-# ---------------------------------------------------------------- uv_final
+# ---------------------------------------------------------------- uv_tiles
 
 def _loop_faces(me):
     lt = np.empty(len(me.polygons), dtype=np.int32)
@@ -312,7 +313,7 @@ def _layer_uv(me, name):
 
 
 def tile_hash(obj, k):
-    """Tile k's faces and their uv_final: a bake stamp changes when either does (a part
+    """Tile k's faces and their uv_tiles: a bake stamp changes when either does (a part
     moved, the tile unwrapped again or edited by hand). Object Mode."""
     me = obj.data
     ft, _over = face_tiles(obj)
@@ -329,7 +330,7 @@ _place_cache = {}
 
 
 def misplaced(obj):
-    """{tile index: faces whose uv_final is not on their tile} (u in [k, k+1], v in 0-1,
+    """{tile index: faces whose uv_tiles is not on their tile} (u in [k, k+1], v in 0-1,
     judged by the face's UV centre). Object Mode, cached 2 s for the panel."""
     import time
     me = obj.data
@@ -354,12 +355,29 @@ def misplaced(obj):
     return out
 
 
-def make_uv_final(obj):
-    """uv_final as a copy of uv_normal (else of the active UV map); the active map stays.
+def adopt_legacy(obj):
+    """The layout map was called uv_final before 2026-12-14: renamed to uv_tiles (data, the
+    stamps and every edit stay). Also for a mesh received from an older work file, which
+    loads no file - else a missing uv_tiles would be laid out again over the artist's
+    work. True when it renamed."""
+    me = obj.data if obj is not None and obj.type == 'MESH' else None
+    if me is None or obj.library or me.library or obj.mode == 'EDIT':
+        return False                # Edit Mode writes its own names back on leaving
+    old = me.uv_layers.get(LEGACY_UV)
+    if old is None or me.uv_layers.get(UV_FINAL) is not None:
+        return False
+    old.name = UV_FINAL
+    print(f"[MultiCamProject] {obj.name}: {LEGACY_UV} renamed to {UV_FINAL}")
+    return True
+
+
+def make_uv_tiles(obj):
+    """uv_tiles as a copy of uv_normal (else of the active UV map); the active map stays.
     Returns the layer."""
     from ..camera_project import core as cp
     me = obj.data
     uvs = me.uv_layers
+    adopt_legacy(obj)
     layer = uvs.get(UV_FINAL)
     if layer is not None:
         return layer
@@ -369,7 +387,7 @@ def make_uv_final(obj):
         uvs.active = src
     layer = uvs.new(name=UV_FINAL, do_init=src is not None)     # copies the active map
     if layer is None:
-        raise RuntimeError("No room for uv_final (8 UV maps at most)")
+        raise RuntimeError("No room for uv_tiles (8 UV maps at most)")
     if uvs.get(prev):
         uvs.active = uvs[prev]
     return layer
@@ -523,7 +541,7 @@ def _fit(context, obj, faces, uv_normal, lf):
 
 def unwrap_tiles(context, obj, only=None):
     """Each tile's islands from uv_normal, in exactly that shape, packed to fill 0-1 on
-    their tile in uv_final. `only`: one tile index. Object Mode. Returns a message."""
+    their tile in uv_tiles. `only`: one tile index. Object Mode. Returns a message."""
     if obj.mode != 'OBJECT':
         raise RuntimeError("Object Mode needed")
     t = tiles_of(obj)
@@ -533,7 +551,7 @@ def unwrap_tiles(context, obj, only=None):
     me = obj.data
     if me.uv_layers.get("uv_normal") is None:
         raise RuntimeError("No uv_normal to take the islands from")
-    make_uv_final(obj)
+    make_uv_tiles(obj)
     ft, over = write_tile_attr(obj)
     uvs = me.uv_layers
     prev_active = uvs.active.name if uvs.active else ""
@@ -581,14 +599,14 @@ def unwrap_tiles(context, obj, only=None):
     _drop_batches()
     _place_cache.pop(obj.name, None)
     t.note = f"{over} faces in two parts - Select Overlaps, fix before baking" if over else ""
-    msg = "uv_final: uv_normal fitted on " + (", ".join(done) if done else "nothing")
+    msg = "uv_tiles: uv_normal fitted on " + (", ".join(done) if done else "nothing")
     if over:
         msg += f"; {over} faces in two parts (first part wins)"
     return msg
 
 
 def shift_tiles(obj, old_index):
-    """Tiles reordered: move each tile's uv_final by its index change (the layout stays).
+    """Tiles reordered: move each tile's uv_tiles by its index change (the layout stays).
     `old_index`: {uid: index before}."""
     me = obj.data
     uv = _final_uv(me)
@@ -607,7 +625,7 @@ def shift_tiles(obj, old_index):
 # ---------------------------------------------------------------- one tile under its image
 
 # The Image Editor draws an image on 0-1 only. Showing tile k's ALB_ / NOR_ in Edit Mode moves
-# ALL of uv_final by -k so that tile sits on its image; leaving Edit Mode moves it back.
+# ALL of uv_tiles by -k so that tile sits on its image; leaving Edit Mode moves it back.
 # Bakes, stamps and checks only ever see the normal layout. How far it is moved is read
 # from the data (MCP_TILE against the face's u), never trusted from memory, so an undo in
 # Edit Mode cannot make it move twice.
@@ -615,15 +633,15 @@ _view = {}          # obj name -> (tile shown on 0-1, mode it was shown in): the
 
 
 def _shift_from(ft, cu):
-    """How many tiles uv_final is moved left: the median of (tile - floor(u)) over faces."""
+    """How many tiles uv_tiles is moved left: the median of (tile - floor(u)) over faces."""
     if len(ft) == 0:
         return 0
     return int(np.round(np.median(ft - np.floor(cu))))
 
 
 def view_tile(obj, k):
-    """Edit Mode: move all of uv_final so tile k sits on 0-1. Returns the move (tiles) or
-    None when uv_final / MCP_TILE is missing."""
+    """Edit Mode: move all of uv_tiles so tile k sits on 0-1. Returns the move (tiles) or
+    None when uv_tiles / MCP_TILE is missing."""
     me = obj.data
     bm = bmesh.from_edit_mesh(me)
     uvl = bm.loops.layers.uv.get(UV_FINAL)
@@ -649,7 +667,7 @@ def view_tile(obj, k):
 
 
 def _current(me):
-    """(move in tiles, uv_final as (n, 2)) from the mesh data; move 0 unless nearly every
+    """(move in tiles, uv_tiles as (n, 2)) from the mesh data; move 0 unless nearly every
     face is off by the same whole tile (faces moved by hand onto another square stay put)."""
     att = me.attributes.get(TILE_ATTR)
     if att is None or me.uv_layers.get(UV_FINAL) is None \
@@ -669,13 +687,13 @@ def _current(me):
 
 
 def current_shift(obj):
-    """How many tiles uv_final is moved left by a shown tile (mesh data: in Edit Mode call
+    """How many tiles uv_tiles is moved left by a shown tile (mesh data: in Edit Mode call
     obj.update_from_editmode() first). 0 = the normal layout."""
     return _current(obj.data)[0]
 
 
 def settle(obj):
-    """Object Mode: uv_final back to its normal layout if a shown tile left it moved.
+    """Object Mode: uv_tiles back to its normal layout if a shown tile left it moved.
     Returns the move undone (0 = nothing to do)."""
     me = obj.data
     s, uv = _current(me)
@@ -686,7 +704,7 @@ def settle(obj):
         me.update()
         _place_cache.pop(obj.name, None)
         _drop_batches(obj.name)
-        print(f"[MultiCamProject] {obj.name}: uv_final moved back {s} tile(s)")
+        print(f"[MultiCamProject] {obj.name}: uv_tiles moved back {s} tile(s)")
     return s
 
 
@@ -697,7 +715,7 @@ def _view_shift(obj):
 
 
 class MULTICAMPROJECT_OT_TileTexShow(bpy.types.Operator):
-    """Show this tile's texture in the Image / UV Editor and move all of uv_final so this
+    """Show this tile's texture in the Image / UV Editor and move all of uv_tiles so this
     tile sits on the image (0-1), in Edit Mode to change it by hand. Leaving Edit Mode
     puts the tiles back in place"""
     bl_idname = "multicamproject.tile_tex_show"
@@ -737,7 +755,7 @@ class MULTICAMPROJECT_OT_TileTexShow(bpy.types.Operator):
         obj.data.uv_layers.active = obj.data.uv_layers[UV_FINAL]
         d = view_tile(obj, self.tile)
         if d is None:
-            self.report({'WARNING'}, "uv_final or MCP_TILE missing - leave Edit Mode "
+            self.report({'WARNING'}, "uv_tiles or MCP_TILE missing - leave Edit Mode "
                                      "once, then click again")
             return {'FINISHED'}
         _view[obj.name] = (self.tile, 'EDIT')
@@ -767,8 +785,8 @@ def _window():
 
 
 def _run():
-    """Switched on: uv_final made from uv_normal once, then the map you work on. Always:
-    MCP_TILE written. uv_final is never redone by itself - that is the Arrange
+    """Switched on: uv_tiles made from uv_normal once, then the map you work on. Always:
+    MCP_TILE written. uv_tiles is never redone by itself - that is the Arrange
     UV button, so your hand edits stay."""
     from ..baking import jobs
     if jobs.busy():
@@ -784,9 +802,10 @@ def _run():
             if obj.mode != 'OBJECT':
                 left.add(name)          # the rest when it leaves Edit Mode
                 continue
+            adopt_legacy(obj)
             if obj.data.uv_layers.get(UV_FINAL) is None:
                 if obj.multicamproject_bake.locked:
-                    tiles_of(obj).note = "Locked Finish - uv_final not made"
+                    tiles_of(obj).note = "Locked Finish - uv_tiles not made"
                     continue
                 if win is not None:
                     with bpy.context.temp_override(window=win):
@@ -798,8 +817,8 @@ def _run():
             else:
                 write_tile_attr(obj)
         except Exception as e:          # noqa: BLE001 - shown in the panel, never raised
-            tiles_of(obj).note = f"uv_final not made: {e}"
-            print(f"[MultiCamProject] {obj.name}: uv_final not made: {e}")
+            tiles_of(obj).note = f"uv_tiles not made: {e}"
+            print(f"[MultiCamProject] {obj.name}: uv_tiles not made: {e}")
     _pending.clear()
     _pending.update(left)
     _redraw()
@@ -811,7 +830,7 @@ def _run():
 
 @bpy.app.handlers.persistent
 def _on_depsgraph(scene, depsgraph):
-    """Leaving Edit Mode (parts re-assigned, uv_final edited): MCP_TILE again, overlays
+    """Leaving Edit Mode (parts re-assigned, uv_tiles edited): MCP_TILE again, overlays
     redrawn."""
     for u in depsgraph.updates:
         if not u.is_updated_geometry:
@@ -822,6 +841,10 @@ def _on_depsgraph(scene, depsgraph):
         if _view.get(obj.name, (0, ''))[1] == 'EDIT':
             _view.pop(obj.name, None)
         try:
+            if adopt_legacy(obj):       # an older work file's mesh (Receive) / left Edit Mode
+                settle(obj)
+                schedule(obj)
+                continue
             if settle(obj):             # a tile was shown in Edit Mode: normal layout back
                 continue                # (its own update comes round again)
         except Exception:       # noqa: BLE001 - mesh mid-change
@@ -890,7 +913,7 @@ class MULTICAMPROJECT_OT_TileRemove(bpy.types.Operator):
 
 
 class MULTICAMPROJECT_OT_TileMove(bpy.types.Operator):
-    """Move this tile left / right in uv_final (the first tile keeps the object's names)"""
+    """Move this tile left / right in uv_tiles (the first tile keeps the object's names)"""
     bl_idname = "multicamproject.tile_move"
     bl_label = "Move Tile"
     bl_options = {'REGISTER', 'UNDO'}
@@ -917,7 +940,7 @@ class MULTICAMPROJECT_OT_TileMove(bpy.types.Operator):
 
 class MULTICAMPROJECT_OT_TileRebuild(bpy.types.Operator):
     """Take the islands of uv_normal in exactly their shape and pack them onto the tile their
-    split part is on (uv_final). Hand edits of uv_final are replaced"""
+    split part is on (uv_tiles). Hand edits of uv_tiles are replaced"""
     bl_idname = "multicamproject.tile_rebuild"
     bl_label = "Arrange UV on Tiles"
     bl_options = {'REGISTER', 'UNDO'}
@@ -932,7 +955,7 @@ class MULTICAMPROJECT_OT_TileRebuild(bpy.types.Operator):
     def description(cls, context, props):
         if props.index >= 0:
             return ("Take this tile's islands from uv_normal in exactly their shape and pack "
-                    "them onto the tile (uv_final). Hand edits of this tile are replaced")
+                    "them onto the tile (uv_tiles). Hand edits of this tile are replaced")
         return cls.__doc__
 
     def execute(self, context):
@@ -1099,7 +1122,7 @@ def draw_tile_textures(layout, context, obj):
     """Every tile's ALB_ / NOR_ rows (like 07's), folded."""
     t = tiles_of(obj)
     header, body = layout.panel(f"multicamproject_tile_tex_{obj.name}", default_closed=False)
-    header.label(text="Tile Textures (uv_final)", icon='TEXTURE')
+    header.label(text="Tile Textures (uv_tiles)", icon='TEXTURE')
     if body is None:
         return
     counts = _tile_counts(obj)
@@ -1182,9 +1205,9 @@ def draw_tiles(layout, context, obj):
     box.label(text=f"{used} textures of {res // 1024}K - parts pick their tile above",
               icon='TEXTURE')
     box.label(text="05 / 07 / Finalize bake what is outdated: the whole object (uv_normal), "
-                   "then each tile (uv_final)", icon='INFO')
+                   "then each tile (uv_tiles)", icon='INFO')
     if obj.data.uv_layers.get(UV_FINAL) is None:
-        box.label(text="uv_final not made yet", icon='ERROR')
+        box.label(text="uv_tiles not made yet", icon='ERROR')
     elif off:
         box.label(text="Not on their tile: " + ", ".join(
             f"{t.tiles[k].name} {n} faces" for k, n in sorted(off.items())
@@ -1327,7 +1350,7 @@ def _draw_3d():
 
 
 def _uv_data(obj):
-    """(segments in UV space, colors per segment vertex, fill % per tile) of uv_final."""
+    """(segments in UV space, colors per segment vertex, fill % per tile) of uv_tiles."""
     me = obj.data
     layer = me.uv_layers.get(UV_FINAL)
     if layer is None:

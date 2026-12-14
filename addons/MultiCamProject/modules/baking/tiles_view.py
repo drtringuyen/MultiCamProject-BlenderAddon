@@ -2,7 +2,7 @@
 
 GN-Final is the user's group and stays as it is. A small per-object modifier GN-Tiles
 runs right after it, only while Final is on:
-  1. MCP_TILE_VIEW = uv_final - (tile, 0) on every corner (MCP_TILE: the tile of each face,
+  1. MCP_TILE_VIEW = uv_tiles - (tile, 0) on every corner (MCP_TILE: the tile of each face,
      written by export/tiles.write_tile_attr): the tile's own 0-1 layout, which the tile
      materials read. During an export it goes into uv_normal instead, the one UV map the FBX
      gets. Never in the view: the UV Editor draws the modifiers' uv_normal in Object Mode
@@ -133,7 +133,7 @@ def _group(obj):
         ng.nodes.clear()
         ng.interface.clear()
     ng.is_modifier = True
-    ng.description = ("Texture Tiles in Final: the tile's own layout from uv_final, "
+    ng.description = ("Texture Tiles in Final: the tile's own layout from uv_tiles, "
                       "and each tile's MAT_")
     ng.interface.new_socket("Geometry", in_out='INPUT', socket_type='NodeSocketGeometry')
     ng.interface.new_socket("Geometry", in_out='OUTPUT', socket_type='NodeSocketGeometry')
@@ -145,7 +145,7 @@ def _group(obj):
     tile.label = "Tile"
     uvf = b.n("GeometryNodeInputNamedAttribute", (-900, -450), data_type='FLOAT_VECTOR')
     uvf.inputs["Name"].default_value = _tiles().UV_FINAL
-    uvf.label = "uv_final"
+    uvf.label = "uv_tiles"
     off = b.n("ShaderNodeCombineXYZ", (-650, -300))
     b.link(tile.outputs["Attribute"], off.inputs["X"])
     sub = b.n("ShaderNodeVectorMath", (-450, -400), operation='SUBTRACT')
@@ -258,15 +258,22 @@ def sync(obj, final=None):
 
 
 def upgrade():
-    """Files from before 2026-12-11: GN-Tiles wrote the tile layout into uv_normal."""
+    """Files from before 2026-12-11: GN-Tiles wrote the tile layout into uv_normal.
+    Before 2026-12-14 the layout map was uv_final: renamed to uv_tiles, GN-Tiles rebuilt."""
     for obj in bpy.data.objects:
-        if obj.library or obj.type != 'MESH' or not is_on(obj):
+        if obj.library or obj.type != 'MESH':
+            continue
+        renamed = _tiles().adopt_legacy(obj)
+        if not is_on(obj):
             continue
         m = _modifier(obj)
         ng = m.node_group if m is not None else None
-        if ng is not None and any(n.type == 'STORE_NAMED_ATTRIBUTE'
-                                  and n.inputs["Name"].default_value == common.UV_NORMAL
-                                  for n in ng.nodes):
+        if ng is not None and (renamed or any(
+                (n.type == 'STORE_NAMED_ATTRIBUTE'
+                 and n.inputs["Name"].default_value == common.UV_NORMAL)
+                or (n.type == 'INPUT_NAMED_ATTRIBUTE'
+                    and n.inputs["Name"].default_value == _tiles().LEGACY_UV)
+                for n in ng.nodes)):
             sync(obj)
 
 
