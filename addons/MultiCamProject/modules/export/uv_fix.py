@@ -98,6 +98,10 @@ def _put_back(me, uv_name, uv, keep_face, ls):
 
 
 def _uv_select_all(context):
+    """UVs of the selected faces selected. UV Sync on: the face selection already is that -
+    Select All there would select the whole mesh."""
+    if context.tool_settings.use_uv_select_sync:
+        return
     try:
         bpy.ops.uv.select_all(action='SELECT')
     except RuntimeError:

@@ -132,7 +132,10 @@ def _frame(context):
             elif area.type == 'IMAGE_EDITOR' and area.spaces.active.mode == 'UV':
                 with context.temp_override(window=win, area=area, region=region,
                                            space_data=area.spaces.active):
-                    bpy.ops.uv.select_all(action='SELECT')
+                    # sync off: the UV Editor shows only the selected faces, select their UVs;
+                    # sync on: Select All would select the whole mesh - the faces are enough
+                    if not context.tool_settings.use_uv_select_sync:
+                        bpy.ops.uv.select_all(action='SELECT')
                     bpy.ops.image.view_selected()
         except RuntimeError:
             pass
