@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Texture Tiles: a tiled object always lands on uv_tiles (2026-12-14)
+
+- Whenever a tiled object becomes active, or goes into Object or Edit Mode, uv_tiles is
+  made the active UV map (the one the UV Editor shows and edits). Texture Paint left
+  uv_normal active and nothing switched back. Not in the paint modes (they paint through
+  uv_normal), not while a bake runs; a click on uv_normal in the list stays until the next
+  mode or object change.
+
 ### Fix: Baked Tiles showed nothing in Edit Mode (2026-12-14)
 
 - The tile materials read a UV map GN-Tiles made (MCP_TILE_VIEW); Edit Mode drops
