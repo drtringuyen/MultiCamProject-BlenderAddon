@@ -280,6 +280,13 @@ class MULTICAMPROJECT_OT_UVCheck(bpy.types.Operator):
             op.uv, op.key, op.delta = uv, c.key, -1
             op = row.operator("multicamproject.uv_check_step", text="Step", icon='TRIA_RIGHT')
             op.uv, op.key, op.delta = uv, c.key, 0
+        if c.key == "OVERLAP":
+            # stepping this row: the group shown, else all of them
+            here = _step.get("map") == uv and _step.get("key") == c.key
+            i = _step.get("i", -1) if here else -1
+            op = row.operator("multicamproject.uv_fix_overlap",
+                              text=f"Fix {i + 1}" if i >= 0 else "Fix all", icon='MOD_TRIANGULATE')
+            op.uv, op.key, op.index = uv, c.key, i
         hint = col.row()
         hint.active = False
         hint.label(text="     " + c.why)

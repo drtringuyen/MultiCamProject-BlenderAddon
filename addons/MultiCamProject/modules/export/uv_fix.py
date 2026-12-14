@@ -335,6 +335,92 @@ def fix_tiny(context, obj, faces):
     return f"{len(core)} faces unwrapped again (border pinned)"
 
 
+# ---------------------------------------------------------------- Fix Overlap (rebuild)
+
+def _uv_from_border(f, layers):
+    """Every loop of the new face f takes its vertex's UV from an old face around it - the
+    one across the loop's own edge (or the previous edge) first, so a seam keeps its side."""
+    for lp in f.loops:
+        src = None
+        for e in (lp.edge, lp.link_loop_prev.edge):
+            for other in e.link_loops:
+                if other.face is not f and other.face.tag:
+                    src = other if other.vert is lp.vert else other.link_loop_next
+                    break
+            if src is not None:
+                break
+        if src is None:
+            src = next((o for o in lp.vert.link_loops if o.face.tag), None)
+        if src is None:
+            continue
+        for lay in layers:
+            lp[lay].uv = src[lay].uv
+            lp[lay].pin_uv = False
+
+
+def fix_overlap(context, obj, faces):
+    """The faces deleted, the holes they leave filled from their border and triangulated.
+    The fill adds no vertex, so every new corner takes the UV its neighbours already have."""
+    if not len(faces):
+        return "Nothing overlaps", 0
+    was = _enter_edit(context, obj)
+    me = obj.data
+    try:
+        bm = bmesh.from_edit_mesh(me)
+        bm.faces.ensure_lookup_table()
+        n = len(bm.faces)
+        gone = [bm.faces[int(i)] for i in set(int(i) for i in faces) if int(i) < n]
+        gset = set(gone)
+        # the hole's border: edges of the deleted faces that keep a face outside them
+        border = {e for f in gone for e in f.edges
+                  if any(lf not in gset for lf in e.link_faces)}
+        own_e = {e for f in gone for e in f.edges}
+        own_v = {v for f in gone for v in f.verts}
+        for f in bm.faces:
+            f.tag = f not in gset           # tag = an old face that stays (UV source)
+        bmesh.ops.delete(bm, geom=gone, context='FACES_ONLY')
+        # FACES_ONLY keeps every edge / vertex: drop the deleted faces' ones no face uses
+        # any more (wire edges the mesh had before stay)
+        loose_e = [e for e in own_e if e.is_valid and not e.link_faces]
+        bmesh.ops.delete(bm, geom=loose_e, context='EDGES')
+        loose_v = [v for v in own_v if v.is_valid and not v.link_edges]
+        bmesh.ops.delete(bm, geom=loose_v, context='VERTS')
+        border = [e for e in border if e.is_valid]
+        res = bmesh.ops.holes_fill(bm, edges=border, sides=0)
+        new = list(res["faces"])
+        if new:
+            tri = bmesh.ops.triangulate(bm, faces=new, quad_method='BEAUTY',
+                                        ngon_method='BEAUTY')
+            new = list(tri["faces"])
+        layers = list(bm.loops.layers.uv.values())
+        for f in new:
+            # face data (tile, material, parts) from a neighbour across the border
+            nb = next((o for e in f.edges for o in e.link_faces if o.tag), None)
+            if nb is not None:
+                f.copy_from(nb)
+            _uv_from_border(f, layers)
+        for f in bm.faces:
+            f.tag = False
+        # leave the new faces selected to look at
+        for v in bm.verts:
+            v.select = False
+        for e in bm.edges:
+            e.select = False
+        for f in bm.faces:
+            f.select = False
+        for f in new:
+            f.select = True
+        bm.select_flush_mode()
+        open_border = sum(1 for e in border if e.is_valid and e.is_boundary)
+        bmesh.update_edit_mesh(me, loop_triangles=True, destructive=True)
+    finally:
+        _leave(was)
+    msg = f"{len(gone)} faces deleted, hole filled with {len(new)} triangles"
+    if open_border:
+        msg += f" - {open_border} border edges left open (hole on the mesh's edge)"
+    return msg, len(new)
+
+
 # ---------------------------------------------------------------- Match Tiles
 
 def match_tiles(obj):
@@ -491,6 +577,41 @@ class MULTICAMPROJECT_OT_UVFixTiny(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class MULTICAMPROJECT_OT_UVFixOverlap(bpy.types.Operator):
+    """Delete the overlapping faces, fill the hole from its border and triangulate it.
+    The new triangles take the UVs their border already has (no new vertex).
+    While stepping: the group shown, else every group of the row"""
+    bl_idname = "multicamproject.uv_fix_overlap"
+    bl_label = "Fix Overlap"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    uv: StringProperty(default=tiles.UV_FINAL)
+    key: StringProperty(default="OVERLAP")
+    index: bpy.props.IntProperty(default=-1)    # -1: every group, tiny included
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.active_object
+        return tiles.is_on(obj) and not obj.multicamproject_bake.locked
+
+    def execute(self, context):
+        from . import uv_check_ui
+        obj = context.active_object
+        c = uv_check_ui._category(context, self.uv, self.key)
+        if c is None:
+            self.report({'WARNING'}, "Check again first")
+            return {'CANCELLED'}
+        if 0 <= self.index < len(c.groups):
+            faces = c.groups[self.index]
+        else:
+            faces = c.faces()
+        msg, _n = fix_overlap(context, obj, faces)
+        uv_check.run(obj, context.scene)
+        tiles._redraw()
+        self.report({'INFO'}, msg)
+        return {'FINISHED'}
+
+
 class MULTICAMPROJECT_OT_UVMatchTiles(bpy.types.Operator):
     """Scale every tile's islands to the lowest tile's pixels per metre, so all tiles look
     equally sharp (some space stays free)"""
@@ -567,6 +688,7 @@ class MULTICAMPROJECT_OT_UVEditTiles(bpy.types.Operator):
 
 
 _classes = (MULTICAMPROJECT_OT_UpdatePaintUV, MULTICAMPROJECT_OT_UVFixTiny,
+            MULTICAMPROJECT_OT_UVFixOverlap,
             MULTICAMPROJECT_OT_UVMatchTiles, MULTICAMPROJECT_OT_UVAutoLayoutSelected,
             MULTICAMPROJECT_OT_UVEditTiles)
 
