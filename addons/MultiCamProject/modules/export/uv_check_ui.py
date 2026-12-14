@@ -19,6 +19,7 @@ from . import tiles, uv_check
 GREY, AMBER, BLUE, GREEN = ((0.35, 0.35, 0.35), (0.95, 0.62, 0.15), (0.25, 0.55, 0.95),
                             (0.25, 0.75, 0.30))
 _step = {}          # the pinned stepping row: {"obj", "map", "key", "i"}
+_open = set()       # objects whose report is shown in the panel (no popup: the view stays free)
 
 
 def state(obj):
@@ -77,12 +78,56 @@ def draw_button(layout, context, obj):
     text, icon = button_text(obj)
     b = row.row(align=True)
     st, _rep = state(obj)
-    b.enabled = st != 'OK'
-    b.operator("multicamproject.uv_check", text=text, icon=icon)
+    is_open = obj.name in _open
+    b.enabled = st != 'OK' or is_open
+    b.operator("multicamproject.uv_check", text=text, icon=icon, depress=is_open)
     if st != 'NONE':
         r = row.row(align=True)
         r.operator("multicamproject.uv_check_run", text="", icon='FILE_REFRESH')
+    if is_open:
+        draw_report(layout.column(), obj)
     draw_step_row(layout, obj)
+
+
+def draw_report(layout, obj):
+    """The whole report, in the panel under the button."""
+    hit = uv_check._cache.get(obj.name)
+    if hit is None:
+        layout.label(text="Not checked")
+        return
+    rep = hit[1]
+    head = layout.row()
+    head.label(text=f"{_ago(rep.when)} · {rep.seconds:.1f} s", icon='TIME')
+    head.operator("multicamproject.uv_check_close", text="", icon='X')
+    cls = MULTICAMPROJECT_OT_UVCheck
+    for uv in (tiles.UV_FINAL, uv_check.PAINT_UV):
+        cats = rep.maps.get(uv)
+        if cats is None:
+            continue
+        box = layout.box()
+        box.label(text=uv_check.MAP_LABEL[uv],
+                  icon='UV' if uv == tiles.UV_FINAL else 'BRUSH_DATA')
+        fixes = [c for c in cats if c.kind == uv_check.FIX]
+        notes = [c for c in cats if c.kind == uv_check.NOTE]
+        if not fixes:
+            box.label(text="Nothing to fix", icon='CHECKMARK')
+        for c in fixes:
+            cls._draw_cat(box, uv, c)
+        if uv == uv_check.PAINT_UV:
+            r = box.row()
+            r.scale_y = 1.2
+            r.operator("multicamproject.update_paint_uv", icon='BRUSH_DATA',
+                       text="Update Paint UV" + ("" if fixes else " (nothing to repair)"))
+            r.enabled = bool(fixes) and not obj.multicamproject_bake.locked
+            hint = box.row()
+            hint.active = False
+            hint.label(text="Only the broken faces get a new place - the rest keeps its "
+                            "painting", icon='INFO')
+        if notes:
+            col = box.column(align=True)
+            col.active = False
+            for c in notes:
+                cls._draw_note(col, uv, c, obj)
 
 
 def draw_status(layout, obj):
@@ -197,8 +242,9 @@ class MULTICAMPROJECT_OT_UVCheckRun(bpy.types.Operator):
 
 
 class MULTICAMPROJECT_OT_UVCheck(bpy.types.Operator):
-    """What is wrong with the UVs, in groups: select them, step through them one by one,
-    fix the tiny ones at once, update the paint UV"""
+    """Show / hide what is wrong with the UVs, in the panel (the view stays free to move):
+    select the groups, step through them one by one, fix the tiny ones at once, update the
+    paint UV"""
     bl_idname = "multicamproject.uv_check"
     bl_label = "UV Check"
     bl_options = {'INTERNAL'}
@@ -209,56 +255,20 @@ class MULTICAMPROJECT_OT_UVCheck(bpy.types.Operator):
 
     def invoke(self, context, event):
         obj = context.active_object
-        if uv_check.is_stale(obj):
-            uv_check.run(obj, context.scene)
-            tiles._redraw()
-        return context.window_manager.invoke_popup(self, width=560)
+        return self.execute(context)
 
     def execute(self, context):
-        return {'FINISHED'}
-
-    def draw(self, context):
         obj = context.active_object
-        layout = self.layout
-        hit = uv_check._cache.get(obj.name)
-        if hit is None:
-            layout.label(text="Not checked")
-            return
-        rep = hit[1]
-        head = layout.row()
-        head.label(text=f"UV Check - {obj.name}", icon='UV')
-        sub = head.row()
-        sub.alignment = 'RIGHT'
-        sub.label(text=f"{_ago(rep.when)} · {rep.seconds:.1f} s")
-        sub.operator("multicamproject.uv_check_run", text="", icon='FILE_REFRESH')
-        for uv in (tiles.UV_FINAL, uv_check.PAINT_UV):
-            cats = rep.maps.get(uv)
-            if cats is None:
-                continue
-            box = layout.box()
-            box.label(text=uv_check.MAP_LABEL[uv],
-                      icon='UV' if uv == tiles.UV_FINAL else 'BRUSH_DATA')
-            fixes = [c for c in cats if c.kind == uv_check.FIX]
-            notes = [c for c in cats if c.kind == uv_check.NOTE]
-            if not fixes:
-                box.label(text="Nothing to fix", icon='CHECKMARK')
-            for c in fixes:
-                self._draw_cat(box, uv, c)
-            if uv == uv_check.PAINT_UV:
-                r = box.row()
-                r.scale_y = 1.2
-                r.operator("multicamproject.update_paint_uv", icon='BRUSH_DATA',
-                           text="Update Paint UV" + ("" if fixes else " (nothing to repair)"))
-                r.enabled = bool(fixes) and not obj.multicamproject_bake.locked
-                hint = box.row()
-                hint.active = False
-                hint.label(text="Only the broken faces get a new place - the rest keeps its "
-                                "painting", icon='INFO')
-            if notes:
-                col = box.column(align=True)
-                col.active = False
-                for c in notes:
-                    self._draw_note(col, uv, c, obj)
+        if obj.name in _open:
+            _open.discard(obj.name)
+        else:
+            _open.add(obj.name)
+            if uv_check.is_stale(obj) and obj.mode != 'EDIT':
+                uv_check.run(obj, context.scene)
+            elif obj.name not in uv_check._cache:
+                uv_check.run(obj, context.scene)
+        tiles._redraw()
+        return {'FINISHED'}
 
     @staticmethod
     def _draw_cat(box, uv, c):
@@ -382,6 +392,20 @@ class MULTICAMPROJECT_OT_UVCheckStep(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class MULTICAMPROJECT_OT_UVCheckClose(bpy.types.Operator):
+    """Hide the report"""
+    bl_idname = "multicamproject.uv_check_close"
+    bl_label = "Hide UV Check"
+    bl_options = {'INTERNAL'}
+
+    def execute(self, context):
+        obj = context.active_object
+        if obj is not None:
+            _open.discard(obj.name)
+        tiles._redraw()
+        return {'FINISHED'}
+
+
 class MULTICAMPROJECT_OT_UVCheckStepClose(bpy.types.Operator):
     """Close the stepping row"""
     bl_idname = "multicamproject.uv_check_step_close"
@@ -396,7 +420,7 @@ class MULTICAMPROJECT_OT_UVCheckStepClose(bpy.types.Operator):
 
 _classes = (MULTICAMPROJECT_OT_UVCheckRun, MULTICAMPROJECT_OT_UVCheck,
             MULTICAMPROJECT_OT_UVCheckSelect, MULTICAMPROJECT_OT_UVCheckStep,
-            MULTICAMPROJECT_OT_UVCheckStepClose)
+            MULTICAMPROJECT_OT_UVCheckStepClose, MULTICAMPROJECT_OT_UVCheckClose)
 
 
 def register():
@@ -412,4 +436,5 @@ def unregister():
     for c in reversed(_classes):
         bpy.utils.unregister_class(c)
     _step.clear()
+    _open.clear()
     uv_check.forget()
