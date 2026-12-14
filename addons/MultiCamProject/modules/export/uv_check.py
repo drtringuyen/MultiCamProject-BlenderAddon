@@ -154,8 +154,20 @@ class _Mesh:
         layer = self.me.uv_layers.get(name)
         if layer is None:
             return None
-        uv = np.empty(self.nl * 2, np.float64)
-        layer.uv.foreach_get("vector", uv)
+        if len(layer.uv) == self.nl:
+            uv = np.empty(self.nl * 2, np.float64)
+            layer.uv.foreach_get("vector", uv)
+            return uv.reshape(-1, 2)
+        # Edit Mode hides the mesh's UV data (length 0): read the edit mesh, faces in order,
+        # each face's loops from its first loop - the same order as the mesh's loops
+        import bmesh
+        bm = bmesh.from_edit_mesh(self.me)
+        lay = bm.loops.layers.uv.get(name)
+        if lay is None:
+            return None
+        uv = np.array([lp[lay].uv[:] for f in bm.faces for lp in f.loops], np.float64)
+        if len(uv) != self.nl:
+            raise RuntimeError("Mesh changed in Edit Mode - press UV Check again")
         return uv.reshape(-1, 2)
 
     def face_area_uv(self, uv):
