@@ -84,6 +84,7 @@ class Report:
         self.maps = {}          # uv name -> [Category] (only the ones with something)
         self.when = 0.0
         self.seconds = 0.0
+        self.topo = None        # (verts, edges, faces) checked: face numbers are only valid for it
 
     def cats(self, uv=None, kind=None):
         for name, cs in self.maps.items():
@@ -487,13 +488,21 @@ def _key(obj, me):
 
 def cached(obj):
     """The last report of obj if the mesh is still the same (Object Mode), else None.
-    Edit Mode: the last report as it is (it may be stale - the button says so)."""
+    Edit Mode: the last report while no vertex / edge / face was added or removed (UVs moved
+    since may be stale - the button says so)."""
     hit = _cache.get(obj.name)
     if hit is None:
         return None
     if obj.mode == 'EDIT':
-        return hit[1]
+        # faces added / removed renumber the rest: the report's face numbers point next door
+        return hit[1] if getattr(hit[1], "topo", None) == _edit_topo(obj) else None
     return hit[1] if hit[0] == _key(obj, obj.data) else None
+
+
+def _edit_topo(obj):
+    import bmesh
+    bm = bmesh.from_edit_mesh(obj.data)
+    return (len(bm.verts), len(bm.edges), len(bm.faces))
 
 
 def is_stale(obj):
@@ -542,6 +551,7 @@ def _run(obj, me, scene, t0):
         if uv is None:
             continue
         rep.maps[name] = _check_map(m, uv, name, ft, ntiles, r)
+    rep.topo = (len(me.vertices), len(me.edges), m.nf)
     rep.when = time.time()
     rep.seconds = time.perf_counter() - t0
     _cache[obj.name] = (_key(obj, me), rep)

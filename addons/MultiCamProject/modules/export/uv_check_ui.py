@@ -306,9 +306,16 @@ class MULTICAMPROJECT_OT_UVCheck(bpy.types.Operator):
 
 
 def _category(context, uv, key):
+    """The category from the last check - checked again first when faces were added or
+    removed since (the face numbers would select the faces next door)."""
     obj = context.active_object
-    hit = uv_check._cache.get(obj.name) if obj else None
-    return hit[1].get(uv, key) if hit else None
+    if obj is None or obj.name not in uv_check._cache:
+        return None
+    rep = uv_check.cached(obj)
+    if rep is None:
+        _step.clear()
+        rep = uv_check.run(obj, context.scene)
+    return rep.get(uv, key)
 
 
 class MULTICAMPROJECT_OT_UVCheckSelect(bpy.types.Operator):
