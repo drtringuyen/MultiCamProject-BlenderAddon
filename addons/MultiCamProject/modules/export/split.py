@@ -512,7 +512,12 @@ def draw_parts(layout, context, obj):
     from . import tiles
     tiled = tiles.is_on(obj)
     edit = obj.mode == 'EDIT' and context.edit_object == obj
-    st = shown_stats(obj)
+    if obj.mode == 'EDIT':
+        st = shown_stats(obj)
+    else:                       # memo: reads every SPLIT_ attribute per redraw otherwise
+        from ... import steps
+        _edit_stats.pop(obj.name, None)
+        st = steps.memo(("split_stats", obj.name), lambda: stats(obj.data))
     names = part_names(obj.data)
     if edit and st is not None:      # parts added in this Edit Mode session
         names = sorted(st[0])

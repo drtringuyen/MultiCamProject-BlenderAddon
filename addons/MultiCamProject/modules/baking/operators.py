@@ -137,7 +137,8 @@ def _bake_one(context, obj, albedo, nor_source, res, log, only_stale=False):
                 # a blank Mode projects nothing - Cycles would only say "no UV map"
                 raise RuntimeError("projection Mode is blank - pick Sharp / Smooth / Combined "
                                    "in 04 Projection Painting, then bake again")
-        if engine.needs_source_bake(obj) and log:
+        if (tiles_bake.needs_processing_ba(obj) if tiled
+                else engine.needs_source_bake(obj)) and log:
             log(f"{obj.name}: baked from {common.data(obj).bake_source.name} first")
         yield jobs.Step("Albedo", 0.1)
         yield from engine.bake_albedo_steps(context, obj)

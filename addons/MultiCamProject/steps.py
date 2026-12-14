@@ -338,6 +338,10 @@ def outdated_note(obj, step, scene=None):
     if need == 3:
         from .modules.baking import fingerprint
         why = fingerprint.ba_why(obj) or "BAo_ outdated"
+        from .modules.baking import tiles_bake
+        if tiles_bake.is_on(obj):   # the tile bake keeps it (tiles_bake.needs_processing_ba)
+            return (f"03 outdated ({why}) - only the Processing view; the tiles bake from "
+                    f"their own BAo_. Rebake in 03 to update it")
         if step in (5, 7):          # their bake makes BAo_ again first (needs_source_bake)
             return f"03 outdated ({why}) - this bake redoes BAo_ first"
         return f"03 outdated ({why}) - bake BAo_ again to update"

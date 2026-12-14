@@ -73,7 +73,10 @@ def draw(layout, context):
         return
     from . import tile_helper
     obj = operators.subject(context)
-    why = operators.why_not_active(context)
+    from ... import steps       # memo: it reads the tile of every face per redraw otherwise
+    act = context.active_object
+    why = steps.memo(("seam_why", act.name if act else ""),
+                     lambda: operators.why_not_active(context))
     if obj is not None and tile_helper.is_helper(obj):
         row = layout.row()
         row.label(text=f"Fix Seam on tile {obj.name} (the rest shows as wire)",

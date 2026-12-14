@@ -287,7 +287,9 @@ def draw_bao(layout, context, obj):
             from ..baking import operators as bops
             bops.draw_uv_fix(box, obj)
     else:
-        collapsed = common.uv_collapsed_text(obj)       # baking would give a black BA_
+        from ... import steps                           # memo: reads every UV per redraw
+        collapsed = steps.memo(("uv_collapsed", obj.name),
+                               lambda: common.uv_collapsed_text(obj))  # else a black BA_
         if collapsed:
             sub = box.row()
             sub.alert = True

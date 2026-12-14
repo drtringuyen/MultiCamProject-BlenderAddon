@@ -178,7 +178,8 @@ def why_not(obj):
     if img is None:
         return "No ALB_ on this object"
     path = _file(img)
-    if not path or not os.path.isfile(path):
+    from ..baking import cache          # drawn on every redraw: at most every 2 s
+    if not path or not cache.isfile(path):
         return f"{img.name} has no file on disk"
     if img.size[0] != img.size[1]:
         return f"{img.name} is not square"

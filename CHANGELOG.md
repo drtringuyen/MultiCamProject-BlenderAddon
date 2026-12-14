@@ -21,6 +21,11 @@
 - Faster panel: the UV Check button hashed both UV maps on every redraw to see if its
   result was outdated (~37 ms on a 55K-face mesh); now only after the mesh changed
   (depsgraph / undo / load) - 0.6 ms.
+- Faster sidebar overall (WALL_Left, Object Mode): ~74 ms of add-on Python per redraw
+  down to ~5 ms. The Split Parts counts, uv_normal collapsed check, "a tile's ALB_ is
+  outdated" and Seam Fix's why-not are kept until the next change (steps.memo) instead
+  of reading every face attribute / UV each redraw; tile override and NOR_ stamp file
+  checks go through the 2 s file cache (Google Drive stats).
 
 ### Heal Torn UVs (2026-12-14)
 

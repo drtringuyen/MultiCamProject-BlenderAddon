@@ -65,8 +65,11 @@ def is_load(x, kind):
 
 
 def override_available(scene, obj, k, kind):
+    """Tile k's file is in 02.Overrides. Read through cache.isfile (at most every 2 s: the
+    panel asks on every redraw, Google Drive ~1 ms a stat); writers cache.clear()."""
+    from . import cache
     path = override_path(scene, obj, k, kind)
-    return bool(path) and os.path.isfile(path)
+    return bool(path) and cache.isfile(path)
 
 
 def point_at(scene, obj, k, kind, path):
@@ -104,10 +107,17 @@ def alb_stamp(obj, k, scene):
                  common.resolution(obj, scene)])
 
 
-def nor_stamp(obj, k, scene, alb):
+def nor_stamp(obj, k, scene, alb, cached=False):
+    """cached: the ALB_ file's date through cache.file_state (the panel's comparison);
+    a stamp that is stored reads the file now."""
     s = common.settings(scene)
     path = common.image_file(alb) if alb is not None else ""
-    mtime = round(os.path.getmtime(path)) if path and os.path.isfile(path) else 0
+    if cached:
+        from . import cache
+        there, when = cache.file_state(path) if path else (False, 0.0)
+        mtime = round(when) if there else 0
+    else:
+        mtime = round(os.path.getmtime(path)) if path and os.path.isfile(path) else 0
     return repr([alb.name if alb else "", mtime, round(s.nor_strength, 4), s.nor_radius,
                  s.nor_invert, common.resolution(obj, scene)])
 
@@ -139,7 +149,8 @@ def kind_state(obj, k, scene, kind):
         return 'ok'
     if kind == 'ALB':
         return 'ok' if x.alb_stamp == alb_stamp(obj, k, scene) else 'outdated'
-    return 'ok' if x.nor_stamp == nor_stamp(obj, k, scene, x.alb_image) else 'outdated'
+    return 'ok' if x.nor_stamp == nor_stamp(obj, k, scene, x.alb_image, cached=True) \
+        else 'outdated'
 
 
 def tile_state(obj, k, scene):
@@ -440,6 +451,15 @@ def _make_nor(context, obj, k, size, alb):
 
 # ---------------------------------------------------------------- the whole object
 
+def needs_processing_ba(obj):
+    """The tile bake makes the object's BAo_ (uv_normal) only when it has none (or a broken
+    file) - never because it is outdated."""
+    from . import route
+    d = common.data(obj)
+    return (route.uses_original(obj) and route.has_original(obj)
+            and (d.ba_image is None or not common.file_ok(d.ba_image)))
+
+
 def bake_steps(context, obj, albedo=True, normal=True, force=False):
     """Every tile that is not current: BAo_k (when the route uses the Original), ALB_k,
     NOR_k. A generator (jobs); returns the seconds."""
@@ -460,8 +480,10 @@ def bake_steps(context, obj, albedo=True, normal=True, force=False):
     size = common.resolution(obj, scene)
     r = route.get(obj)
     uses_original = r != route.PROJECTION
-    if r == route.MIXED and uses_original and engine.needs_source_bake(obj):
-        # MCP_ needs a BAo_ node to swap: the processing BAo_ on uv_normal first
+    if r == route.MIXED and uses_original and needs_processing_ba(obj):
+        # MCP_ needs a BAo_ node to swap: the processing BAo_ on uv_normal first - only when
+        # there is none. An outdated one is kept: the tiles read their own BAo_k, and it may
+        # hold an artist's Overwrite BAo_ (a rebake here would wipe it); 03 rebakes it
         yield jobs.Step("Bake BAo_ (processing, uv_normal)", 0.0)
         yield from engine.bake_from_source_steps(context, obj, normal=False)
     if r != route.ORIGINAL and engine.needs_projection_bake(obj):

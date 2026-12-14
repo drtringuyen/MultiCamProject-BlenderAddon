@@ -185,7 +185,8 @@ class MULTICAMPROJECT_PT_Baking(bpy.types.Panel):
             box.alert = False
             operators.draw_uv_fix(box, obj)
         elif steps._merged(obj):        # Texture Tiles: the tiles' ALB_, not the whole one
-            if steps.tiles_made(obj, 'ALB') and not steps.tiles_fresh(obj, 'ALB'):
+            if steps.tiles_made(obj, 'ALB') and not steps.memo(
+                    ("tiles_fresh", obj.name, 'ALB'), lambda: steps.tiles_fresh(obj, 'ALB')):
                 box = top.box()
                 box.alert = True
                 box.label(text="A tile's ALB_ is outdated - bake again", icon='ERROR')
