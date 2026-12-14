@@ -1447,12 +1447,6 @@ def draw_tiles(layout, context, obj):
     if uvs.get(UV_FINAL) is not None:
         from . import uv_check_ui
         uv_check_ui.draw_button(box, context, obj)
-        tools = box.row(align=True)
-        sel = tools.row(align=True)
-        sel.enabled = obj.mode == 'EDIT'
-        sel.operator("multicamproject.uv_auto_layout_selected", text="Auto Layout Selected",
-                     icon='UV_ISLANDSEL')
-        tools.operator("multicamproject.uv_match_tiles", text="Match Tiles", icon='FULLSCREEN_EXIT')
     if obj.data.uv_layers.get(UV_FINAL) is None:
         box.label(text="uv_tiles not made yet", icon='ERROR')
     elif off:

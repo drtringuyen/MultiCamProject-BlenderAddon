@@ -12,6 +12,9 @@
 - Off its tile: [Select] [Split to Tile] - each piece split off (border marked as seam),
   moved onto its own tile and left selected to put in place.
 - Update Paint UV stays as one button; the paint UV's own categories are not shown.
+- Green ("UV OK") when the layout's errors cover less than 5% of the surface; the
+  timer row and the close X are gone; the whole check (report, Fix All, Auto Layout
+  Selected, Match Tiles) is one collapsible box.
 
 ### Heal Torn UVs (2026-12-14)
 

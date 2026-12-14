@@ -22,8 +22,16 @@ _step = {}          # the pinned stepping row: {"obj", "map", "key", "i"}
 _open = set()       # objects whose report is shown in the panel (no popup: the view stays free)
 
 
+OK_AREA_PCT = 5.0    # less of the surface than this wrong: green, nothing to worry about
+
+
+def fix_area(rep):
+    """% of the surface the layout's errors cover (folded, overlapping, ...)."""
+    return sum(c.area_pct for _n, c in rep.cats(tiles.UV_FINAL, uv_check.FIX) if c.count())
+
+
 def state(obj):
-    """('NONE' | 'STALE' | 'FIX' | 'NOTE' | 'OK', report or None). STALE keeps the last
+    """('NONE' | 'STALE' | 'FIX' | 'OK', report or None). STALE keeps the last
     report so its counts stay visible - errors never disappear by themselves."""
     hit = uv_check._cache.get(obj.name)
     if hit is None:
@@ -31,10 +39,10 @@ def state(obj):
     rep = hit[1]
     if obj.mode != 'EDIT' and uv_check.is_stale(obj):     # Edit Mode: the last counts
         return 'STALE', rep
-    if rep.fix_count(tiles.UV_FINAL):           # the layout only: uv_normal is kept up to
-        return 'FIX', rep                       # date by Update Paint UV
-    if rep.note_count(tiles.UV_FINAL):
-        return 'NOTE', rep
+    # the layout only (uv_normal is kept up to date by Update Paint UV); under 5% of the
+    # surface wrong counts as fine - the notes are only notes
+    if rep.fix_count(tiles.UV_FINAL) and fix_area(rep) >= OK_AREA_PCT:
+        return 'FIX', rep
     return 'OK', rep
 
 
@@ -63,29 +71,38 @@ def button_text(obj):
                 else "UV Check · mesh changed, check again"), 'FILE_REFRESH'
     if st == 'FIX':
         return f"UV Check · {n} to fix", 'ERROR'
-    if st == 'NOTE':
-        return f"UV Check · {rep.note_count(tiles.UV_FINAL)} notes", 'INFO'
+    if n:
+        return f"UV OK · {fix_area(rep):.1f}% of the surface off", 'CHECKMARK'
     return "UV OK", 'CHECKMARK'
 
 
 def draw_button(layout, context, obj):
-    """[swatch][UV Check · n to fix] - and the pinned stepping row under it."""
-    row = layout.row(align=True)
+    """One box: [v][swatch][UV Check · ...][refresh]; opened, the report and the layout
+    tools (Auto Layout Selected, Match Tiles) inside the same box."""
+    is_open = obj.name in _open
+    box = layout.box()
+    row = box.row(align=True)
+    row.operator("multicamproject.uv_check", text="", emboss=False,
+                 icon='DISCLOSURE_TRI_DOWN' if is_open else 'DISCLOSURE_TRI_RIGHT')
     sw = row.row(align=True)
     sw.ui_units_x = 1
     sw.enabled = False
     sw.prop(context.scene, "multicamproject_uvcheck_color", text="")
     text, icon = button_text(obj)
-    b = row.row(align=True)
     st, _rep = state(obj)
-    is_open = obj.name in _open
-    b.enabled = st != 'OK' or is_open
-    b.operator("multicamproject.uv_check", text=text, icon=icon, depress=is_open)
+    row.operator("multicamproject.uv_check", text=text, icon=icon, depress=is_open)
     if st != 'NONE':
-        r = row.row(align=True)
-        r.operator("multicamproject.uv_check_run", text="", icon='FILE_REFRESH')
-    if is_open:
-        draw_report(layout.column(), obj)
+        row.operator("multicamproject.uv_check_run", text="", icon='FILE_REFRESH')
+    if not is_open:
+        return
+    draw_report(box.column(), obj)
+    tools = box.row(align=True)
+    sel = tools.row(align=True)
+    sel.enabled = obj.mode == 'EDIT'
+    sel.operator("multicamproject.uv_auto_layout_selected", text="Auto Layout Selected",
+                 icon='UV_ISLANDSEL')
+    tools.operator("multicamproject.uv_match_tiles", text="Match Tiles",
+                   icon='FULLSCREEN_EXIT')
 
 
 def draw_report(layout, obj):
@@ -97,15 +114,11 @@ def draw_report(layout, obj):
         layout.label(text="Not checked")
         return
     rep = hit[1]
-    head = layout.row()
-    head.label(text=f"{_ago(rep.when)} · {rep.seconds:.1f} s", icon='TIME')
-    head.operator("multicamproject.uv_check_close", text="", icon='X')
     cats = rep.maps.get(tiles.UV_FINAL)
     if cats is None:
         layout.label(text="No uv_tiles")
         return
-    box = layout.box()
-    box.label(text=uv_check.MAP_LABEL[tiles.UV_FINAL], icon='UV')
+    box = layout
     locked = obj.multicamproject_bake.locked
     fixable = [c for c in cats if c.kind == uv_check.FIX and c.key != "OFF_TILE"
                and c.count()]
