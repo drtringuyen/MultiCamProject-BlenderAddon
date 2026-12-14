@@ -219,8 +219,11 @@ def _tile_prepare(obj, k, inner=None):
         old = me.uv_layers.get(TILE_UV)
         if old is not None:
             me.uv_layers.remove(old)
-        layer = me.uv_layers.new(name=TILE_UV, do_init=False)
-        layer.uv.foreach_set("vector", uv.ravel())
+        # the copy's own uv_final becomes TILE_UV: a new map would be a ninth after the
+        # camera projection's UV_cam1-6 (Blender's limit is 8), and nothing reads uv_final
+        # in the render
+        src.name = TILE_UV
+        src.uv.foreach_set("vector", uv.ravel())
         drop = ft != k
         if drop.any():
             bm = bmesh.new()
