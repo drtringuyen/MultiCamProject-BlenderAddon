@@ -132,8 +132,13 @@ def unused_textures(scene, fresh=True):
     from ..baking import owned
     used = used_files()
     own = owned.names(scene)
-    return [p for p in pngs(common.output_dir(scene), fresh)
-            if owned.is_own(scene, p, own) and _norm(p) not in used]
+    found = [p for p in pngs(common.output_dir(scene), fresh)
+             if owned.is_own(scene, p, own) and _norm(p) not in used]
+    if not found:
+        return []
+    from ... import steps
+    keep = steps.kept_test(scene)       # a linked work file's, an exported texture's bake
+    return [p for p in found if not keep(p)]
 
 
 def export_textures_dir(scene):

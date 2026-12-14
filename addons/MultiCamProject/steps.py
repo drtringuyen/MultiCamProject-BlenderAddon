@@ -321,7 +321,8 @@ def draw_stage(layout, context, obj, units=3.6):
 
 def published(obj, scene=None):
     """[(kind, path)] the Export folder holds for a Locked object: <export>/Textures/
-    ALB_<name>.png and NOR_<name>.png ([] without the Export module / folder)."""
+    ALB_<name>.png and NOR_<name>.png - with Texture Tiles each tile's ([] without the
+    Export module / folder)."""
     import os
     from .modules.baking import common
     scene = scene or bpy.context.scene
@@ -329,8 +330,67 @@ def published(obj, scene=None):
     d = _bake(obj)
     if not folder or d is None:
         return []
+    tiles = _tile_images(obj)
     return [(k, os.path.join(folder, img.name + ".png"))
-            for k, img in (("ALB_", d.alb_image), ("NOR_", d.nor_image)) if img is not None]
+            for k, img in (tiles or (("ALB_", d.alb_image), ("NOR_", d.nor_image)))
+            if img is not None]
+
+
+def _tile_images(obj):
+    """[(kind, image)] of the Texture Tiles that are baked: what the export writes instead
+    of the object's own ALB_ / NOR_ ([] = no tiles)."""
+    try:
+        from .modules.baking import tiles_view
+        pairs = tiles_view.tile_images(obj)
+    except ImportError:
+        return []
+    return [p for alb, nor in pairs for p in (("ALB_", alb), ("NOR_", nor)) if p[1] is not None]
+
+
+def work_names(obj):
+    """What a sent-out object's linked work file may call it: its name, the ones before a
+    rename here (fixes.rename_object) and the one it last sent back. [] when it is home."""
+    import json
+    try:
+        from .modules.linking import core as linking
+    except ImportError:
+        return []
+    if linking.out_record(obj) is None:
+        return []
+    try:
+        names = json.loads(obj.get(WORK_NAMES, "[]"))
+    except ValueError:
+        names = []
+    man = linking.sent_back(obj) or {}
+    return list(dict.fromkeys([obj.name, *names] + ([man["mesh"]] if man.get("mesh") else [])))
+
+
+WORK_NAMES = "multicamproject_work_names"
+
+
+def kept_test(scene=None):
+    """A test(path): a bake-folder file no clean-up may call unused, though no image of this
+    .blend points at it - a linked work file's bakes and paint (it bakes into the same
+    folder, by the name it knows), or the bake an image shows from its copy in the Export
+    folder."""
+    import os
+    used, stems = set(), set()
+    for img in bpy.data.images:
+        if img.source == 'FILE' and img.filepath:
+            used.add(os.path.basename(img.filepath.replace("\\", "/")).lower())
+    for o in bpy.data.objects:
+        for n in (work_names(o) if o.type == 'MESH' else ()):
+            stems.add(n.lower())
+            if n.startswith("ENV_"):        # naming.typed_name drops it
+                stems.add(n[4:].lower())
+
+    def test(path):
+        name = os.path.basename(path).lower()
+        if name in used:
+            return True
+        body = os.path.splitext(name)[0].partition("_")[2]      # after ALB_ / BAo_ / ...
+        return any(body == s or body.startswith(s + "_") for s in stems)
+    return test
 
 
 def locked_missing(obj, scene=None):
@@ -354,7 +414,7 @@ def protected_files():
         d = _bake(o)
         if d is None or o.type != 'MESH' or not d.locked:
             continue
-        for img in (d.alb_image, d.alb_inpaint, d.nor_image):
+        for img in (d.alb_image, d.alb_inpaint, d.nor_image, *(i for _k, i in _tile_images(o))):
             f = common.image_file(img) if img is not None else ""
             if f:
                 out.add(os.path.normcase(os.path.abspath(f)))

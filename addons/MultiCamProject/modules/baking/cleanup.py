@@ -71,6 +71,8 @@ def find(scene, route_unused=False):
             if i not in gone and common.image_file(i)}
     own = owned.names(scene)
     folder = common.output_dir(scene)
+    from ... import steps
+    keep = steps.kept_test(scene)
     files = []
     try:
         names = sorted(os.listdir(folder))
@@ -79,7 +81,8 @@ def find(scene, route_unused=False):
     for f in names:
         p = os.path.join(folder, f)
         if (f.lower().endswith(".png") and f.startswith(common.OWN_PREFIXES)
-                and os.path.isfile(p) and owned.is_own(scene, p, own) and _norm(p) not in used):
+                and os.path.isfile(p) and owned.is_own(scene, p, own) and _norm(p) not in used
+                and not keep(p)):
             files.append((p, "this .blend's, nothing uses it"))
     return imgs, files
 

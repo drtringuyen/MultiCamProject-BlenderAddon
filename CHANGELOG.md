@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Renaming the project with work files out (2026-12-11)
+
+- An object sent out to a work file keeps its old texture files when it is renamed (copies, not
+  moves): the work file still uses them by the old name.
+- The export's and Check Textures' clean-up no longer bin a linked work file's textures, nor the
+  01.Bake original of a texture the main file shows from the Export folder.
+- 08 Lock Finish: a Texture Tiles object is checked for its tiles' textures in Export (it read
+  Missing for a whole-object ALB_ / NOR_ that is never exported).
+
 ### Texture Tiles: inpaint on the tiles only (2026-12-11)
 
 - With Texture Tiles on, 06 lists each tile's ALB_ (Inpaint + Undo) instead of the uv_normal

@@ -51,7 +51,7 @@ def planned_names(objs, sc=None):
 
 def _rename_file(img, new_name, keep_old=False):
     """Rename the image and its file on disk (same folder), then point it there.
-    `keep_old` (handmade textures, which other files may use): copy, not move."""
+    `keep_old` (handmade textures and a sent-out object's, which other files use): copy."""
     old_path = common.image_file(img)
     if img.name != new_name:
         img.name = new_name
@@ -61,7 +61,7 @@ def _rename_file(img, new_name, keep_old=False):
     if os.path.normcase(new_path) == os.path.normcase(old_path):
         return
     if os.path.isfile(old_path):
-        if keep_old:
+        if keep_old and "__mcp_tmp" not in os.path.basename(old_path):
             shutil.copy2(old_path, new_path)
         else:
             os.replace(old_path, new_path)
@@ -77,6 +77,17 @@ def _mcp_material(obj):
     return bpy.data.materials.get(cp.PREFIX + obj.name)
 
 
+def _work_file_names(obj):
+    """obj is sent out to a linked work file: its name now is remembered (clean-ups leave the
+    work file's textures alone: steps.kept_test). True when it is."""
+    from ... import steps
+    names = steps.work_names(obj)
+    if not names:
+        return False
+    obj[steps.WORK_NAMES] = json.dumps([n for n in names if not n.endswith("__mcp_tmp")])
+    return True
+
+
 def rename_object(obj, new, fresh=None, mcp=None):
     """Object, mesh, MCP_, MAT_, ALB_/NOR_ (images and files) in one go. MCP_ is renamed
     right away: camera_project finds it by the object's name."""
@@ -86,6 +97,7 @@ def rename_object(obj, new, fresh=None, mcp=None):
         fresh = bool(d.fingerprint) and not fingerprint.is_outdated(obj)
     if mcp is None:
         mcp = _mcp_material(obj)
+    out = _work_file_names(obj)     # sent out: its work file keeps using the old files
     if obj.name != new:         # an unchanged name is not written: no rename notification
         obj.name = new
     new = obj.name
@@ -95,7 +107,7 @@ def rename_object(obj, new, fresh=None, mcp=None):
         mcp.name = cp.PREFIX + new
     if d.material is not None and d.material.name != common.mat_name(obj):
         d.material.name = common.mat_name(obj)
-    keep = d.handmade
+    keep = d.handmade or out
     from ..tex_override import core as tex
     for kind, img, want in (('ALB', d.alb_image, common.alb_name(obj)),
                             ('NOR', d.nor_image, common.nor_name(obj))):
@@ -115,7 +127,7 @@ def rename_object(obj, new, fresh=None, mcp=None):
                       (d.bng_image, common.bng_name(obj)),
                       *((getattr(d, p), fn(obj)) for p, fn in common.OBJECT_IMAGES)):
         if img is not None and img.name != name:
-            _rename_file(img, name)
+            _rename_file(img, name, out)
     if fresh:       # same bake, new names: still up to date
         d.fingerprint = fingerprint.compute(obj)
     return new
