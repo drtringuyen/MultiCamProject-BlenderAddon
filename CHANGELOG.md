@@ -26,6 +26,9 @@
   outdated" and Seam Fix's why-not are kept until the next change (steps.memo) instead
   of reading every face attribute / UV each redraw; tile override and NOR_ stamp file
   checks go through the 2 s file cache (Google Drive stats).
+- Tile texture rows keep their Baked / Outdated state until the next change: the bake
+  stamp hashed the tile's faces + projection inputs every redraw (~11 ms a tile).
+  Rack_right: 128 ms -> 8 ms a redraw.
 
 ### Heal Torn UVs (2026-12-14)
 

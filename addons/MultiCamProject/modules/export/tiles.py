@@ -1526,7 +1526,11 @@ def _draw_tex_row(col, context, obj, k, x, kind):
     from ..baking import alb_history, texrow, tiles_bake
     scene = context.scene
     img = x.alb_image if kind == 'ALB' else x.nor_image
-    st = tiles_bake.kind_state(obj, k, scene, kind) if obj.mode == 'OBJECT' else ''
+    # memo: the bake stamp hashes the tile's faces + the projection inputs (~11 ms a tile)
+    from ... import steps
+    st = (steps.memo(("kind_state", obj.name, k, kind, scene.name),
+                     lambda: tiles_bake.kind_state(obj, k, scene, kind))
+          if obj.mode == 'OBJECT' else '')
     text = f"{'ALB_' if kind == 'ALB' else 'NOR_'} {x.name}"
     if st and st != 'ok':
         text += "  ·  " + {'outdated': "outdated", 'missing': "not baked"}[st]
