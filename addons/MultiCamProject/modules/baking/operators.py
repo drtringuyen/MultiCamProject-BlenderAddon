@@ -1146,6 +1146,8 @@ def uv_editor(context):
     """The UV Editor to show an image in: one of this window (the biggest), else its biggest
     Image Editor turned into a UV Editor, else a new window with one. (window, area)."""
     win = context.window
+    if win is None:                     # no window (background): nowhere to show it
+        return None, None
     areas = [a for a in win.screen.areas if a.type == 'IMAGE_EDITOR']
     if areas:
         uv = [a for a in areas if a.ui_type == 'UV']
@@ -1154,7 +1156,10 @@ def uv_editor(context):
             area.ui_type = 'UV'
         return win, area
     before = set(context.window_manager.windows[:])
-    bpy.ops.wm.window_new()
+    try:
+        bpy.ops.wm.window_new()
+    except RuntimeError:
+        return None, None
     new = [w for w in context.window_manager.windows if w not in before]
     if not new:
         return None, None

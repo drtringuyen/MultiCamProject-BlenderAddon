@@ -86,28 +86,13 @@ def draw_button(layout, context, obj):
 
 
 def draw_status(layout, obj):
-    """The always-visible line for 04 / 05-06-07: never hides a problem."""
+    """04 / 05-06-07: the UV Check button itself (the same as 03's) - always there, its
+    colour and count say the state, a click opens the popup."""
     if obj is None or obj.type != 'MESH' or not tiles.is_on(obj):
         return
-    st, rep = state(obj)
-    if st in ('OK', 'NOTE') or (st == 'NONE'):
-        if st == 'NONE':
-            r = layout.row()
-            r.active = False
-            r.label(text="UV: not checked yet (03 > UV Check)", icon='VIEWZOOM')
+    if obj.data.uv_layers.get(tiles.UV_FINAL) is None:
         return
-    n_lay, n_pnt = rep.fix_count(tiles.UV_FINAL), rep.fix_count(uv_check.PAINT_UV)
-    parts = []
-    if n_lay:
-        parts.append(f"layout {n_lay}")
-    if n_pnt:
-        parts.append(f"paint UV {n_pnt} (Update Paint UV)")
-    text = "UV: " + (", ".join(parts) + " to fix" if parts else "checked")
-    if st == 'STALE':
-        text += " · mesh changed since"
-    row = layout.row(align=True)
-    row.label(text=text, icon='ERROR')
-    row.operator("multicamproject.uv_check", text="", icon='VIEWZOOM')
+    draw_button(layout, bpy.context, obj)
 
 
 def draw_step_row(layout, obj):

@@ -496,9 +496,22 @@ def is_stale(obj):
 def run(obj, scene=None):
     """Check both maps of obj. Edit Mode: reads the edit mesh (update_from_editmode)."""
     t0 = time.perf_counter()
-    if obj.mode == 'EDIT':
+    copy = None
+    if obj.mode == 'EDIT':          # Edit Mode hides the mesh's UV data: check a copy
         obj.update_from_editmode()
-    me = obj.data
+        copy = obj.data.copy()
+        sh, uv = tiles._current(copy)       # a tile shown: its layout as it really is
+        if sh:
+            uv[:, 0] += sh
+            copy.uv_layers[tiles.UV_FINAL].uv.foreach_set("vector", uv.ravel())
+    try:
+        return _run(obj, copy or obj.data, scene, t0)
+    finally:
+        if copy is not None:
+            bpy.data.meshes.remove(copy)
+
+
+def _run(obj, me, scene, t0):
     m = _Mesh(me)
     from ..baking import common
     res = common.resolution(obj, scene or bpy.context.scene)

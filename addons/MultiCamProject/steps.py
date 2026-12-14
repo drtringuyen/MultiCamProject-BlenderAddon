@@ -120,16 +120,24 @@ def bakes_whole(obj):
         return False
 
 
+_tiles_last = {}        # (object name, kind) -> tiles_fresh in Object Mode
+
+
 def tiles_fresh(obj, kind, scene=None):
     """Every tile with faces has a current ALB_ (kind 'ALB') / NOR_ ('NOR')."""
     from .modules.baking import tiles_bake
     from .modules.export import tiles
+    key = (obj.name, kind)
+    if obj.mode == 'EDIT':      # the mesh data reads empty: the last Object Mode answer
+        return _tiles_last.get(key, True)
     scene = scene or bpy.context.scene
     t = tiles.tiles_of(obj)
     ft, _o = tiles.face_tiles(obj)
     used = [k for k in range(len(t.tiles)) if (ft == k).any()]
-    return bool(used) and all(tiles_bake.kind_state(obj, k, scene, kind) == 'ok'
-                              for k in used)
+    ok = bool(used) and all(tiles_bake.kind_state(obj, k, scene, kind) == 'ok'
+                            for k in used)
+    _tiles_last[key] = ok
+    return ok
 
 
 def tiles_made(obj, kind):

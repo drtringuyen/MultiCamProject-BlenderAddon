@@ -1,6 +1,6 @@
 import bpy
 
-from ... import gate
+from ... import gate, steps
 from . import common, engine, fingerprint, gn_final, matsync, normal, operators, route
 
 
@@ -184,6 +184,11 @@ class MULTICAMPROJECT_PT_Baking(bpy.types.Panel):
             box.label(text="Unwrap it (non-overlapping, inside 0-1), or:")
             box.alert = False
             operators.draw_uv_fix(box, obj)
+        elif steps._merged(obj):        # Texture Tiles: the tiles' ALB_, not the whole one
+            if steps.tiles_made(obj, 'ALB') and not steps.tiles_fresh(obj, 'ALB'):
+                box = top.box()
+                box.alert = True
+                box.label(text="A tile's ALB_ is outdated - bake again", icon='ERROR')
         elif d.fingerprint and fingerprint.is_outdated(obj):
             box = top.box()
             box.alert = True

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fix: 03 / 05 / 07 outdated again and again in Edit Mode (2026-12-14)
+
+- In Edit Mode the mesh data reads empty: the stamps saw "mesh shape, uv_normal changed"
+  and every bake / Finalize warned again. The last Object Mode reading (or a mesh copy)
+  stands in now.
+- Showing a tile moved uv_tiles -1 / +1 with float noise, which changed the tiles' stamps:
+  the layout comes back exactly.
+- A tile bake puts a shown tile's layout back first; 05 says a tile's ALB_ is outdated
+  instead of the whole-object one.
+- UV Check runs in Edit Mode (it crashed) and checks the real layout while a tile is shown.
+  Its button now also sits at the top of 04 and 05-06-07 Textures.
+
 ### One texture row everywhere; names open in the UV Editor (2026-12-14)
 
 - Every texture list (06 Inpainting, Tile Textures, Advanced, 07) uses one row layout

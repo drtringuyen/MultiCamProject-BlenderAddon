@@ -59,7 +59,45 @@ def inpaint_sig(img):
     return (img.name, round(mtime)) if ok else None
 
 
+_last = {}      # (object name, part) -> its last Object Mode reading
+
+
+class _OnMesh:
+    """obj with another mesh as .data (an Edit Mode object's copy)."""
+    def __init__(self, obj, me):
+        self._obj, self.data = obj, me
+
+    def __getattr__(self, name):
+        return getattr(self._obj, name)
+
+
+def _live(obj, key, fn):
+    """fn(obj), read in Object Mode. In Edit Mode the mesh data reads empty (no shape, a
+    zero uv_normal - every stamp looked outdated, and a bake that went back to Edit Mode
+    showed outdated again at once): the last Object Mode reading stands in; with none yet,
+    the edit mesh is written to the mesh data first."""
+    if obj.mode == 'EDIT':
+        hit = _last.get((obj.name, key))
+        if hit is not None:
+            return hit
+        obj.update_from_editmode()      # the edit mesh into the mesh data, read on a copy:
+        me = obj.data.copy()            # Edit Mode hides the mesh's attributes
+        try:
+            v = fn(_OnMesh(obj, me))
+        finally:
+            bpy.data.meshes.remove(me)
+        _last[(obj.name, key)] = v
+        return v
+    v = fn(obj)
+    _last[(obj.name, key)] = v
+    return v
+
+
 def _source_parts(obj):
+    return _live(obj, "source", _source_parts_read)
+
+
+def _source_parts_read(obj):
     me = obj.data
     pos = me.attributes.get("position")
     uv = me.attributes.get(common.UV_NORMAL)
@@ -189,7 +227,11 @@ def _material_images(mat):
 
 def _checksums(obj):
     """The mesh data part (uv_normal, the mesh's own VCMix layers) - the only costly part.
-    Mesh edits trigger a depsgraph update, so this is safe to cache."""
+    Mesh edits trigger a depsgraph update, so this is safe to cache. Edit Mode: _live."""
+    return _live(obj, "checksums", _checksums_read)
+
+
+def _checksums_read(obj):
     me = obj.data
     uv = me.attributes.get(common.UV_NORMAL)     # the FLOAT2 attribute behind the UV map
     out = [_checksum(uv, "vector") if uv else "no uv_normal"]

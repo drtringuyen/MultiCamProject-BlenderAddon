@@ -450,6 +450,8 @@ def bake_steps(context, obj, albedo=True, normal=True, force=False):
     t0 = time.perf_counter()
     if obj.mode != 'OBJECT':
         raise RuntimeError("Object Mode needed")
+    tt._view.pop(obj.name, None)
+    tt.settle(obj)                      # a tile shown in Edit Mode: its layout back first
     tt.sync_parts(obj)
     tt.write_tile_attr(obj)             # GN-Tiles / export read the face's tile
     why = problem(obj) or route.problem(obj)

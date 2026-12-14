@@ -695,11 +695,18 @@ def view_tile(obj, k):
         ls = f.loops
         ft.append(f[tl])
         cu.append(sum(l[uvl].uv.x for l in ls) / max(len(ls), 1))
-    d = k - _shift_from(np.array(ft, np.float64), np.array(cu, np.float64))
+    s0 = _shift_from(np.array(ft, np.float64), np.array(cu, np.float64))
+    d = k - s0
     if d:
+        keep = s0 == 0 and obj.name not in _exact
+        exact = []
         for f in bm.faces:
             for l in f.loops:
+                if keep:            # the layout as it is, before any move: settle puts it
+                    exact.append(tuple(l[uvl].uv))      # back exactly (no float noise)
                 l[uvl].uv.x -= d
+        if keep:
+            _exact[obj.name] = np.array(exact, np.float32)
         bmesh.update_edit_mesh(me, loop_triangles=False, destructive=False)
     return d
 
@@ -730,14 +737,30 @@ def current_shift(obj):
     return _current(obj.data)[0]
 
 
+_exact = {}         # obj name -> uv_tiles before a tile was shown (Edit Mode loop order)
+
+
 def settle(obj):
     """Object Mode: uv_tiles back to its normal layout if a shown tile left it moved.
-    Returns the move undone (0 = nothing to do)."""
+    Every loop not edited meanwhile gets its exact old value: -1 then +1 in float32 is not
+    always the same number, and the tile's bake stamp hashes the bytes (viewing a tile made
+    its ALB_ / NOR_ outdated). Returns the move undone (0 = nothing to do)."""
     me = obj.data
     s, uv = _current(me)
-    if s:
-        layer = me.uv_layers[UV_FINAL]
+    before = _exact.pop(obj.name, None)
+    fixed = False
+    if uv is not None and before is not None and len(before) == len(uv):
+        back = uv.copy()
+        back[:, 0] += s
+        close = np.abs(back - before).max(axis=1) < 1e-4
+        back[close] = before[close]
+        fixed = not np.array_equal(back, uv)
+        uv = back
+    elif s:
         uv[:, 0] += s
+        fixed = True
+    if fixed:
+        layer = me.uv_layers[UV_FINAL]
         layer.uv.foreach_set("vector", uv.ravel())
         me.update()
         _place_cache.pop(obj.name, None)
@@ -1623,6 +1646,7 @@ def unregister():
     _timer["on"] = False
     _pending.clear()
     _view.clear()
+    _exact.clear()
     _drop_batches()
     del bpy.types.Object.multicamproject_tiles
     for c in reversed(_classes):
