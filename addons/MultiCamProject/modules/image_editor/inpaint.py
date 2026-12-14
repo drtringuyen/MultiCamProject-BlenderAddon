@@ -75,6 +75,7 @@ _final = ""                 # the object an Inpaint Final starts on (its lock do
 _direct = ""                # the object whose ALB_ an Inpaint from 07 edits in place (Save
                             # writes the file itself, a copy in _previous: baking.alb_history)
 _direct_tile = -1           # with _direct: that Texture Tile's ALB_ (export/tiles.py)
+_direct_kind = 'ALB'        # with _direct_tile: its ALB_ or its BAo_
 _op = None                  # the running modal (one at a time)
 _draw_handle = None
 _panel_handles = []         # draw handlers measuring the overlapping sidebars (_measure_panels)
@@ -123,7 +124,8 @@ class Session:
         # from it again and locks it again (baking.operators.FinalInpaintDone)
         self.final = src.kind == 'ALB' and _final == src.owner.name
         # Inpaint from 07's ALB_ row: Save writes over the edited file itself (Undo there)
-        self.direct = src.kind == 'ALB' and (_direct == src.owner.name or self.tile >= 0)
+        # (a tile's ALB_ / BAo_ always: they have no _inpaint copy)
+        self.direct = self.tile >= 0 or (src.kind == 'ALB' and _direct == src.owner.name)
 
     @property
     def temp(self):
@@ -535,8 +537,8 @@ def start(context):
     common, _engine, _hm = _baking()
     alb, src = target(context)
     owner = bpy.data.objects.get(_direct) if _direct else None
-    if owner is not None and _direct_tile >= 0:     # a Texture Tile's ALB_ row
-        src = sources.Source('ALB', owner, _direct_tile)
+    if owner is not None and _direct_tile >= 0:     # a Texture Tile's ALB_ / BAo_ row
+        src = sources.Source(_direct_kind, owner, _direct_tile)
         alb = sources.original(src)
     elif owner is not None:     # 07's brush: the ALB_ the model uses, whatever the editor shows
         alb = common.alb_source(owner)    # (in Edit Mode it had switched to BAo_, 2026-11-03)
@@ -676,12 +678,29 @@ def _save_into_alb(s, src):
     if size and tuple(size) != (s.w, s.h):
         raise ValueError(f"ALB_ is {size[0]}px, this copy {s.w}px - not written")
     alb_history.write_rgb(obj, path, bpy.context.scene, s.buf)
-    if getattr(src, "tile", -1) >= 0:
+    k = getattr(src, "tile", -1)
+    if k >= 0 and src.kind == 'BAO':
+        _tile_bao_saved(obj, k, target)
+    if k >= 0:
         return target
     if d.alb_inpaint is not None and d.alb_use_inpaint:
         d.alb_use_inpaint = False
         sources.relink(src, bpy.context.scene)
     return d.alb_image
+
+
+def _tile_bao_saved(obj, k, img):
+    """A tile's BAo_ was inpainted in place: its ALB_ is outdated (the next 05 makes it from
+    this BAo_), and the object's BAo_ (uv_normal, the Processing view) takes it on the
+    tile's faces - as the export button's Overwrite BAo_ does."""
+    from ..baking import cache
+    from ..export import tiles
+    tiles.tiles_of(obj).tiles[k].alb_stamp = ""
+    try:
+        tiles.patch_bao(bpy.context, obj, k, img)
+    except Exception as e:      # the tile's BAo_ is saved: only the Processing view lags
+        print(f"[MultiCamProject] {img.name} saved, the object's BAo_ not patched: {e}")
+    cache.clear()
 
 
 def discard():
@@ -692,11 +711,12 @@ def discard():
 
 def _end(show):
     """Editors on the copy go back to `show`; the copy is removed."""
-    global _session, _final, _direct, _direct_tile
+    global _session, _final, _direct, _direct_tile, _direct_kind
     s, _session = _session, None
     _final = ""
     _direct = ""
     _direct_tile = -1
+    _direct_kind = 'ALB'
     if s is None:
         return
     s.tex.clear()
@@ -1618,12 +1638,14 @@ class MULTICAMPROJECT_OT_inpaint_load(bpy.types.Operator):
         return cls.__doc__
 
     def execute(self, context):
-        global _final, _direct, _direct_tile
+        global _final, _direct, _direct_tile, _direct_kind
         src = _op_source(self, context)
         if src is not None and self.tile >= 0:
-            src = sources.Source('ALB', src.owner, self.tile)
+            kind = src.kind if src.kind in {'ALB', 'BAO'} else 'ALB'
+            src = sources.Source(kind, src.owner, self.tile)
             if sources.original(src) is None:
-                self.report({'ERROR'}, "This tile has no ALB_ yet - bake it first")
+                self.report({'ERROR'}, f"This tile has no {sources.KINDS[kind]} yet - bake "
+                                       f"it first")
                 return {'CANCELLED'}
         if src is None:
             self.report({'ERROR'}, "Nothing to inpaint")
@@ -1638,8 +1660,10 @@ class MULTICAMPROJECT_OT_inpaint_load(bpy.types.Operator):
             _final = src.owner.name     # its lock does not stop this Inpaint
         else:
             _final = ""
-        _direct = src.owner.name if self.direct and src.kind == 'ALB' else ""
+        _direct = src.owner.name if self.direct and (src.kind == 'ALB' or self.tile >= 0) \
+            else ""
         _direct_tile = self.tile if _direct and self.tile >= 0 else -1
+        _direct_kind = src.kind if _direct_tile >= 0 else 'ALB'
         why = locked(src)
         if why:
             self.report({'WARNING'}, why)

@@ -233,8 +233,9 @@ class MULTICAMPROJECT_PT_Inpaint(bpy.types.Panel):
         row = layout.row(align=True)
         row.scale_y = 1.4
         direct = getattr(s, "direct", False)
+        n = sources.KINDS.get(s.kind, "ALB_")       # a tile's BAo_ row: its BAo_ itself
         if direct:              # opened from 07: Save writes ALB_ itself
-            row.operator("multicamproject.inpaint_save", icon='CHECKMARK', text="Save into ALB_")
+            row.operator("multicamproject.inpaint_save", icon='CHECKMARK', text=f"Save into {n}")
         else:
             row.operator("multicamproject.inpaint_save", icon='CHECKMARK')
             row.operator("multicamproject.inpaint_save_alb", icon='IMPORT')
@@ -242,7 +243,7 @@ class MULTICAMPROJECT_PT_Inpaint(bpy.types.Panel):
         col = layout.column(align=True)
         col.active = False
         if direct:
-            col.label(text="Writes ALB_ itself - old one to _previous, Undo in 07")
+            col.label(text=f"Writes {n} itself - old one to _previous, Undo next to its row")
         else:
             col.label(text="_inpaint: a copy, the original stays")
             col.label(text="Into ALB_: the file the model uses (Undo in 07)")
@@ -283,7 +284,7 @@ def _draw_source_row(col, obj, src):
     from ..baking import texrow
     done = sources.has_inpaint(src)
     x = sources._tile(src)
-    name = (f"ALB_ {x.name}" if x is not None
+    name = (f"{sources.KINDS[src.kind]} {x.name}" if x is not None
             else f"{sources.KINDS[src.kind]}" if src.kind != 'BG'
             else f"BG {src.owner.name}")
     img = sources.current(src)
@@ -311,7 +312,7 @@ def _draw_source_row(col, obj, src):
         return n
 
     switch = None
-    if x is not None:
+    if x is not None and src.kind == 'ALB':      # a tile's BAo_ has no Bake / Load
         def switch(sw):
             sw.enabled = not obj.multicamproject_bake.locked
             sw.prop(x, "alb_mode", text="")
@@ -365,8 +366,8 @@ class MULTICAMPROJECT_PT_Inpainting(bpy.types.Panel):
         if sources.tiled(obj):
             hint.label(text="Texture Tiles: bake everything (05), then inpaint each tile's ALB_",
                        icon='INFO')
-            hint.label(text="BG inpainted: the tiles bake again · a tile's ALB_: 07 again",
-                       icon='BLANK1')
+            hint.label(text="BG / a tile's BAo_ inpainted: the tiles bake again · a tile's "
+                            "ALB_: 07 again", icon='BLANK1')
         else:
             hint.label(text="BG / BAo_ inpainted: 05 bakes again · ALB_: 07 again", icon='INFO')
 

@@ -23,8 +23,8 @@ Source = namedtuple("Source", "kind owner tile", defaults=(-1,))
 
 
 def _tile(src):
-    """The Texture Tile of a tile source, else None."""
-    if getattr(src, "tile", -1) < 0 or src.kind != 'ALB':
+    """The Texture Tile of a tile source (its ALB_ or its BAo_), else None."""
+    if getattr(src, "tile", -1) < 0 or src.kind not in {'ALB', 'BAO'}:
         return None
     t = getattr(src.owner, "multicamproject_tiles", None)
     return t.tiles[src.tile] if t is not None and src.tile < len(t.tiles) else None
@@ -64,7 +64,7 @@ def original(src):
         return _cp().cam_image(src.owner)
     x = _tile(src)
     if x is not None:
-        return x.alb_image
+        return x.alb_image if src.kind == 'ALB' else x.ba_image
     d = src.owner.multicamproject_bake
     return d.alb_image if src.kind == 'ALB' else d.ba_image
 
@@ -120,7 +120,7 @@ def label(src):
         return f"Camera BG of {src.owner.name}"
     x = _tile(src)
     if x is not None:
-        return f"ALB_ of {src.owner.name}, tile {x.name}"
+        return f"{KINDS[src.kind]} of {src.owner.name}, tile {x.name}"
     return f"{KINDS[src.kind]} of {src.owner.name}"
 
 
@@ -141,6 +141,8 @@ def classify(img):
             for k, x in enumerate(t.tiles):
                 if img == x.alb_image:
                     return Source('ALB', o, k)
+                if img == x.ba_image:
+                    return Source('BAO', o, k)
     for cam in bpy.data.objects:
         if cam.type != 'CAMERA':
             continue
@@ -153,14 +155,15 @@ def classify(img):
 
 def object_sources(obj):
     """The sources of a mesh: ALB_, BAo_ (when baked) - with Texture Tiles each tile's ALB_
-    instead - then its slot cameras' photos."""
+    and BAo_ instead - then its slot cameras' photos."""
     out = []
     d = getattr(obj, "multicamproject_bake", None)
     if d is None or obj.type != 'MESH':
         return out
     if tiled(obj):
-        out += [Source('ALB', obj, k) for k, x in enumerate(obj.multicamproject_tiles.tiles)
-                if x.alb_image is not None]
+        tt = list(enumerate(obj.multicamproject_tiles.tiles))
+        out += [Source('ALB', obj, k) for k, x in tt if x.alb_image is not None]
+        out += [Source('BAO', obj, k) for k, x in tt if x.ba_image is not None]
     elif d.alb_image is not None:
         out.append(Source('ALB', obj))
     if d.ba_image is not None and not tiled(obj):
@@ -344,19 +347,26 @@ def draw_button(layout, kind, owner):
 
 
 def draw_ready(obj):
-    """The Inpaint buttons show once the object's BAo_ is baked (03 done)."""
+    """The Inpaint buttons show once the object's BAo_ is baked (03 done) - with Texture
+    Tiles once a tile has its ALB_ or BAo_ (the object's own BAo_ may stay outdated)."""
     from ... import module_manager, steps
-    return module_manager.is_loaded("image_editor") and steps.bao_fresh(obj)
+    if not module_manager.is_loaded("image_editor"):
+        return False
+    if tiled(obj):
+        return any(x.alb_image is not None or x.ba_image is not None
+                   for x in obj.multicamproject_tiles.tiles)
+    return steps.bao_fresh(obj)
 
 
 def draw_tile_button(layout, src):
-    """[Inpaint] [Undo] of a tile's ALB_ (06): in place, the file before it in _previous."""
+    """[Inpaint] [Undo] of a tile's ALB_ / BAo_ (06): in place, the file before it in
+    _previous."""
     from ..baking import alb_history
     obj = src.owner
     row = layout.row(align=True)
     row.enabled = not obj.multicamproject_bake.locked
     op = row.operator("multicamproject.inpaint_load", text="", icon='ANCHOR_CENTER')
-    op.kind, op.owner, op.direct, op.tile = 'ALB', obj.name, True, src.tile
+    op.kind, op.owner, op.direct, op.tile = src.kind, obj.name, True, src.tile
     u = row.row(align=True)
     u.enabled = bool(alb_history.count(obj))
     u.operator("multicamproject.alb_undo", text="", icon='LOOP_BACK').object_name = obj.name
