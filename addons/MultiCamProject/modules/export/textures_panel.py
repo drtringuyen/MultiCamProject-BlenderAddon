@@ -62,32 +62,38 @@ def _fold(layout, key, label, icon, closed=False):
     return body
 
 
-def draw_switch(layout, obj):
-    """[Tiles | One texture (debug)]: which textures 05 / 06 / 07 work on."""
-    t = tiles.tiles_of(obj)
-    row = layout.row(align=True)
-    row.prop(t, "whole_object", text="Tiles", toggle=True, invert_checkbox=True,
-             icon='UV')
-    row.prop(t, "whole_object", text="One texture (debug)", toggle=True, icon='TEXTURE')
-
-
 def draw_advanced(layout, obj):
+    """Advanced (closed): the object's own ALB_ / NOR_ on uv_normal - shown, opened,
+    exported like any texture row - and whether the bakes make them too."""
     body = _fold(layout, "advanced", "Advanced", 'PREFERENCES', closed=True)
-    if body is not None:
-        draw_switch(body, obj)
-
-
-def draw_debug_bar(layout, obj):
-    """05 / 07 while a tiled object shows its whole-object texture: the way back on top."""
-    try:
-        on = tiles.is_on(obj) and tiles.tiles_of(obj).whole_object
-    except Exception:       # noqa: BLE001
-        on = False
-    if not on:
+    if body is None:
         return
-    box = layout.box()
-    box.label(text="Texture Tiles: debug view of the whole-object texture", icon='ERROR')
-    draw_switch(box, obj)
+    t = tiles.tiles_of(obj)
+    body.prop(t, "whole_object")
+    from ..baking import common
+    d = common.data(obj)
+    col = body.column(align=True)
+    col.label(text="One texture for the whole object (uv_normal)", icon='TEXTURE')
+    from ... import module_manager
+    if module_manager.is_loaded("tex_override"):
+        from ..tex_override import ui as tex_ui
+        alb = common.alb_source(obj)
+        tex_ui.draw_row(col, obj, 'ALB', "ALB_", 'IMAGE_RGB', alb)
+        tex_ui.draw_row(col, obj, 'NOR', "NOR_", 'NORMALS_FACE', d.nor_image)
+    else:
+        from ..baking import ui as bake_ui
+        for label, img in (("ALB_", d.alb_image), ("NOR_", d.nor_image)):
+            row = col.split(factor=0.3, align=True)
+            row.label(text=label)
+            if img is not None:
+                bake_ui.draw_file(row.row(align=True), img)
+            else:
+                row.label(text="(none yet)")
+    if not t.whole_object:
+        hint = body.row()
+        hint.active = False
+        hint.label(text="Not baked with the tiles - tick above to keep them current",
+                   icon='INFO')
 
 
 class MULTICAMPROJECT_PT_Textures(bpy.types.Panel):

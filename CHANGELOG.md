@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Texture Tiles: whole-object texture inside Advanced (2026-12-14)
+
+- A tiled object always shows 05-06-07 Textures; the switch no longer swaps panels.
+- Advanced holds the object's own ALB_ / NOR_ (uv_normal) rows - show, Bake|Load, export,
+  folder, refresh - and "Bake one texture for the whole object too" (off: only the tiles
+  are baked). Seam Fix's Texture lists "Whole object" while that ALB_ exists.
+
 ### Texture Tiles: Fix Seam per tile, Tiles | One texture switch (2026-12-14)
 
 - Fix Seam / Seam-leveling / Bake / Apply work on the tile chosen in Texture: they run on a

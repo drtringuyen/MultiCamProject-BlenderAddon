@@ -72,8 +72,10 @@ def tile_index(obj):
         return None
     st = getattr(bpy.context.scene, "multicamproject_seamfix", None)
     v = st.tile_target if st is not None else ""
-    if v == 'WHOLE' and not tt.merged(obj):
-        return None
+    if v == 'WHOLE':                # the whole object's ALB_ (Advanced), when there is one
+        d = getattr(obj, "multicamproject_bake", None)
+        if d is not None and d.alb_image is not None:
+            return None
     try:
         k = int(v)
     except (TypeError, ValueError):

@@ -111,6 +111,15 @@ def _merged(obj):
         return False
 
 
+def bakes_whole(obj):
+    """A tiled object whose bakes make its whole-object ALB_ / NOR_ too (Advanced)."""
+    try:
+        from .modules.export import tiles
+        return tiles.bakes_whole(obj)
+    except Exception:       # noqa: BLE001
+        return False
+
+
 def tiles_fresh(obj, kind, scene=None):
     """Every tile with faces has a current ALB_ (kind 'ALB') / NOR_ ('NOR')."""
     from .modules.baking import tiles_bake

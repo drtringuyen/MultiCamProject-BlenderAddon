@@ -35,7 +35,8 @@ def _target_items(self, context):
         if tiles.is_on(obj):
             for k, x in enumerate(tiles.tiles_of(obj).tiles):
                 items.append((str(k), f"ALB_ {x.name}", f"Tile {x.name}'s ALB_ (uv_tiles)"))
-            if not tiles.merged(obj):
+            d = getattr(obj, "multicamproject_bake", None)
+            if d is not None and d.alb_image is not None:      # Advanced's texture
                 items.append(('WHOLE', "Whole object", "The object's own ALB_ (uv_normal)"))
     except Exception:       # noqa: BLE001 - a dropdown never breaks the panel
         items = []

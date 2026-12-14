@@ -970,7 +970,7 @@ def bake_albedo_steps(context, obj, _whole=False):
         from ... import steps
         t0 = time.perf_counter()
         steps.forget()
-        if not steps._merged(obj) and not steps.whole_alb_fresh(obj):
+        if steps.bakes_whole(obj) and not steps.whole_alb_fresh(obj):
             yield jobs.Step("ALB_ of the whole object (uv_normal)", 0.0)
             yield from bake_albedo_steps(context, obj, _whole=True)
         yield jobs.Step("ALB_ of each tile (uv_tiles)", 0.0)

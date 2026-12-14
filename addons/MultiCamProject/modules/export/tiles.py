@@ -42,9 +42,14 @@ def is_on(obj):
 
 
 def merged(obj):
-    """05-06-07 Textures (one panel) in place of 05, 06 and 07: a tiled object, unless its
-    whole-object textures are shown for debugging."""
-    return is_on(obj) and not tiles_of(obj).whole_object
+    """05-06-07 Textures (one panel) in place of 05, 06 and 07: every tiled object - the
+    whole-object textures are in its Advanced fold, the panel never changes."""
+    return is_on(obj)
+
+
+def bakes_whole(obj):
+    """05 / 07 / Finalize make the object's own ALB_ / NOR_ on uv_normal too (Advanced)."""
+    return is_on(obj) and tiles_of(obj).whole_object
 
 
 # ---------------------------------------------------------------- properties
@@ -218,10 +223,9 @@ class MULTICAMPROJECT_PG_Tiles(bpy.types.PropertyGroup):
                                             "inpaint, export")
     note: StringProperty()          # the last build's message ('' = fine)
     whole_object: BoolProperty(
-        name="One texture for the whole object (debug)", default=False,
-        description="Show 05 / 06 / 07 for the object's own ALB_ / NOR_ on uv_normal again "
-                    "(the textures the Processing view and the tiles are made from). Debug "
-                    "only: the tiles are what is exported")
+        name="Bake one texture for the whole object too", default=False,
+        description="05 / 07 / Finalize also make the object's own ALB_ / NOR_ on uv_normal "
+                    "(for checking or exporting by hand). The tiles are what Export uses")
     show_3d: BoolProperty(name="Tiles in 3D View", default=True,
                           description="Tint the faces by their tile's color (Object Mode)",
                           update=_overlay_changed)
@@ -1275,11 +1279,6 @@ def draw_tiles(layout, context, obj):
             if k < len(t.tiles)) + " - Arrange UV (or move them by hand)", icon='ERROR')
     if t.note:
         box.label(text=t.note, icon='ERROR')
-    if t.whole_object:          # debug: 05 / 06 / 07 are the old ones - the tiles' rows here
-        if uvs.get(UV_FINAL) is not None:
-            draw_tile_textures(box, context, obj)
-        from . import textures_panel
-        textures_panel.draw_advanced(box, obj)
 
 
 def _tile_counts(obj):
