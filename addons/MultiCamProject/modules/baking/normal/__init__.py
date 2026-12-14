@@ -242,11 +242,12 @@ def generate_steps(context, obj, source, _whole=False):
         from .... import steps
         smooth_faces(obj)
         steps.forget()
-        if not steps.alb_fresh(obj):
+        whole = not steps._merged(obj)      # Advanced > One texture (debug) only
+        if whole and not steps.whole_alb_fresh(obj):
             yield jobs.Step("ALB_ of the whole object (uv_normal)", 0.0)
             yield from engine.bake_albedo_steps(context, obj, _whole=True)
             steps.forget()
-        if not steps.nor_fresh(obj):
+        if whole and not steps.whole_nor_fresh(obj):
             yield jobs.Step("NOR_ of the whole object (uv_normal)", 0.0)
             yield from generate_steps(context, obj, source, _whole=True)
         yield jobs.Step("Each tile (uv_tiles)", 0.0)

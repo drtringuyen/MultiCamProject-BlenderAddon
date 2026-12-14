@@ -933,10 +933,11 @@ def outdated_bakes(obj, scene, cached=False):
     if not cached:
         steps.forget()
     out = []
-    if not steps.alb_fresh(obj):
-        out.append("ALB_")
-    if not steps.nor_fresh(obj):
-        out.append("NOR_")
+    if not steps._merged(obj):          # Texture Tiles: the tiles' line below says it all
+        if not steps.alb_fresh(obj):
+            out.append("ALB_")
+        if not steps.nor_fresh(obj):
+            out.append("NOR_")
     if tiles_bake.is_on(obj) and obj.mode == 'OBJECT':
         if cached:
             from ..export import tiles

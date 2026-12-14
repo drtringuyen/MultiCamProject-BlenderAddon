@@ -12,6 +12,12 @@ def draw_direct(layout, context):
     st = operators.settings(context)
     box = layout.box()
     on = direct.target()
+    try:
+        from ..export import tiles
+        if tiles.is_on(obj):        # Texture Tiles: which tile's ALB_
+            box.prop(st, "tile_target", text="Texture", icon='TEXTURE')
+    except ImportError:
+        pass
     why = direct.why_not(obj)
     head = box.row()
     if on is not None and on != obj:

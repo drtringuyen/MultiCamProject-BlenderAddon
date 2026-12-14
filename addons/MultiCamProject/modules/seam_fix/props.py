@@ -22,7 +22,42 @@ def _tint_changed(self, context):
         direct.schedule(obj.name)       # the status line names the counts
 
 
+_items_keep = {}        # enum item strings alive while Blender reads them
+
+
+def _target_items(self, context):
+    """Level / Blur Seam's target on a Texture Tiles object: each tile's ALB_ (the tile's
+    uv_tiles square), plus the whole object's ALB_ only while it is shown (debug)."""
+    obj = getattr(context, "active_object", None)
+    items = []
+    try:
+        from ..export import tiles
+        if tiles.is_on(obj):
+            for k, x in enumerate(tiles.tiles_of(obj).tiles):
+                items.append((str(k), f"ALB_ {x.name}", f"Tile {x.name}'s ALB_ (uv_tiles)"))
+            if not tiles.merged(obj):
+                items.append(('WHOLE', "Whole object", "The object's own ALB_ (uv_normal)"))
+    except Exception:       # noqa: BLE001 - a dropdown never breaks the panel
+        items = []
+    if not items:
+        items = [('WHOLE', "Whole object", "The object's own ALB_ (uv_normal)")]
+    _items_keep["items"] = items
+    return items
+
+
+def _target_changed(self, context):
+    from . import direct
+    on = direct.target()
+    if on is not None:
+        direct.stop(on)             # the preview belonged to the other texture
+    _changed(self, context)
+
+
 class MULTICAMPROJECT_PG_seamfix(bpy.types.PropertyGroup):
+    tile_target: bpy.props.EnumProperty(
+        name="Texture", items=_target_items, update=_target_changed,
+        description="Which ALB_ Level / Blur Seam works on: a tile's (Texture Tiles) or the "
+                    "whole object's")
     q_tint: bpy.props.BoolProperty(
         name="Show Seams", default=False, update=_tint_changed,
         description="Preview: seams Level Seam leaves alone (jump over Max Jump) in red, "

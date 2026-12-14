@@ -19,6 +19,7 @@ import json
 import os
 import time
 
+import bmesh
 import bpy
 import numpy as np
 from bpy.app.handlers import persistent
@@ -47,8 +48,101 @@ _pending = {"obj": "", "at": 0.0}
 
 # ---------------------------------------------------------------- which image
 
+# ---------------------------------------------------------------- Texture Tiles
+
+TMP_MESH = "SFD_tile_mesh"
+_tile_mesh = {}         # obj name -> (key, mesh)
+
+
+def _tiles():
+    from ..export import tiles
+    return tiles
+
+
+def tile_index(obj):
+    """The tile whose ALB_ Level / Blur Seam works on, or None (the whole object)."""
+    try:
+        tt = _tiles()
+    except ImportError:
+        return None
+    if obj is None or not tt.is_on(obj) or obj.data.uv_layers.get(tt.UV_FINAL) is None:
+        return None
+    t = tt.tiles_of(obj)
+    if not len(t.tiles):
+        return None
+    st = getattr(bpy.context.scene, "multicamproject_seamfix", None)
+    v = st.tile_target if st is not None else ""
+    if v == 'WHOLE' and not tt.merged(obj):
+        return None
+    try:
+        k = int(v)
+    except (TypeError, ValueError):
+        k = 0
+    return k if 0 <= k < len(t.tiles) else 0
+
+
+def _mesh(obj):
+    """The mesh the seams are read from: obj's own, or (a tile) a copy holding only the
+    tile's faces with its uv_tiles square moved onto 0-1 as uv_normal."""
+    k = tile_index(obj)
+    if k is None:
+        return obj.data
+    tt = _tiles()
+    me = obj.data
+    uv = np.empty(len(me.loops) * 2, dtype=np.float32)
+    me.uv_layers[tt.UV_FINAL].uv.foreach_get("vector", uv)
+    ft, _o = tt.face_tiles(obj)
+    key = (k, len(me.polygons), hash(uv.tobytes()), hash(np.asarray(ft).tobytes()))
+    hit = _tile_mesh.get(obj.name)
+    if hit is not None and hit[0] == key:
+        try:
+            hit[1].name
+            return hit[1]
+        except ReferenceError:
+            pass
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(me)
+        bm.faces.ensure_lookup_table()
+        drop = [f for f in bm.faces if ft[f.index] != k]
+        if drop:
+            bmesh.ops.delete(bm, geom=drop, context='FACES')
+        src = bm.loops.layers.uv[tt.UV_FINAL]
+        dst = bm.loops.layers.uv.get(geo.UV_SRC) or bm.loops.layers.uv.new(geo.UV_SRC)
+        for f in bm.faces:
+            for lp in f.loops:
+                u, v = lp[src].uv
+                lp[dst].uv = (u - k, v)
+        tmp = bpy.data.meshes.get(TMP_MESH) or bpy.data.meshes.new(TMP_MESH)
+        bm.to_mesh(tmp)
+    finally:
+        bm.free()
+    _tile_mesh[obj.name] = (key, tmp)
+    return tmp
+
+
+def _tile_materials(obj):
+    try:
+        tt = _tiles()
+    except ImportError:
+        return []
+    if obj is None or not tt.is_on(obj):
+        return []
+    return [x.material for x in tt.tiles_of(obj).tiles
+            if x.material is not None and x.material.node_tree is not None]
+
+
+def _all_materials(obj):
+    out = shader.materials(obj)
+    return out + [m for m in _tile_materials(obj) if m not in out]
+
+
 def albedo(obj):
-    """The object's ALB_ (the one 07 shows) - else the image into Base Color."""
+    """The ALB_ Level / Blur Seam works on: the chosen tile's, else the object's ALB_ (the
+    one 07 shows), else the image into Base Color."""
+    k = tile_index(obj)
+    if k is not None:
+        return _tiles().tiles_of(obj).tiles[k].alb_image
     try:
         from ..tex_override import core
         img = core.image(obj, 'ALB')
@@ -66,10 +160,10 @@ def why_not(obj):
     """'' or why Level / Blur Seam cannot work on obj."""
     if obj is None or obj.type != 'MESH':
         return "Select a mesh"
-    if obj.data.uv_layers.get(geo.UV_SRC) is None:
-        return f"No {geo.UV_SRC} on {obj.name}"
     if obj.mode == 'EDIT':          # its UV layer reads empty until Object Mode
         return "Leave Edit Mode (Tab) first"
+    if tile_index(obj) is None and obj.data.uv_layers.get(geo.UV_SRC) is None:
+        return f"No {geo.UV_SRC} on {obj.name}"
     d = getattr(obj, "multicamproject_bake", None)
     if d is not None and getattr(d, "locked", False):
         return "Locked Finish: unlock it in 08 first"
@@ -87,6 +181,10 @@ def why_not(obj):
 
 
 def kind_label(obj):
+    k = tile_index(obj)
+    if k is not None:
+        x = _tiles().tiles_of(obj).tiles[k]
+        return f"tile {x.name}, " + ("Load" if x.alb_mode == 'LOAD' else "Bake")
     try:
         from ..tex_override import core
         return "Load" if core.is_load(obj, 'ALB') else "Bake"
@@ -106,13 +204,14 @@ def _inputs(obj, img):
     """The cache for obj / img: seams, island boxes; read again when the file or uv_normal
     changed."""
     path = _file(img)
-    key = (obj.name, img.name, path, os.path.getmtime(path), _uv_sig(obj.data))
+    me = _mesh(obj)
+    key = (obj.name, img.name, path, os.path.getmtime(path), _uv_sig(me))
     if _cache.get("key") != key:
         _cache.clear()
         _cache["key"] = key
-        seams = geo.Seams(obj.data)
+        seams = geo.Seams(me)
         _cache["seams"] = seams
-        _cache["boxes"] = _boxes(obj.data, seams.island)
+        _cache["boxes"] = _boxes(me, seams.island)
     return _cache
 
 
@@ -121,7 +220,7 @@ def _at(c, img, obj, res):
     got = c.get(("res", res))
     if got is None:
         rgb, _alpha = maps.load_rgb(img, res)
-        owner, _face, _ = geo.raster_islands(obj.data, geo.UV_SRC, c["seams"].island, res)
+        owner, _face, _ = geo.raster_islands(_mesh(obj), geo.UV_SRC, c["seams"].island, res)
         got = c[("res", res)] = (rgb, owner)
     return got
 
@@ -361,10 +460,13 @@ def _neutral():
         _set_image(IMG_TINT, np.zeros((4, 4, 4), dtype=np.float32))
 
 
-def _group(srgb):
+def _group(srgb, uv=None):
     """The preview group; only its inside is rebuilt - clearing its sockets would cut
-    every material's links to it (the object then showed flat grey)."""
-    ng = bpy.data.node_groups.get(GROUP) or bpy.data.node_groups.new(GROUP, 'ShaderNodeTree')
+    every material's links to it (the object then showed flat grey). `uv`: the UV map its
+    images read (a tile's material reads the tile view's)."""
+    uv = uv or geo.UV_SRC
+    gname = GROUP if uv == geo.UV_SRC else f"{GROUP}_tile"
+    ng = bpy.data.node_groups.get(gname) or bpy.data.node_groups.new(gname, 'ShaderNodeTree')
     ng.nodes.clear()
     if len(ng.interface.items_tree) != 2:
         ng.interface.clear()
@@ -372,9 +474,9 @@ def _group(srgb):
         ng.interface.new_socket("Color", in_out='OUTPUT', socket_type='NodeSocketColor')
     b = shader._Builder(ng)
     col = b.node('NodeGroupInput').outputs["Color"]
-    lev = b.tex(bpy.data.images[IMG_LEVEL], geo.UV_SRC).outputs["Color"]
-    soft = b.tex(bpy.data.images[IMG_BLUR], geo.UV_SRC).outputs["Color"]
-    w8 = b.tex(bpy.data.images[IMG_WEIGHT], geo.UV_SRC).outputs["Color"]
+    lev = b.tex(bpy.data.images[IMG_LEVEL], uv).outputs["Color"]
+    soft = b.tex(bpy.data.images[IMG_BLUR], uv).outputs["Color"]
+    w8 = b.tex(bpy.data.images[IMG_WEIGHT], uv).outputs["Color"]
     c = b.gamma(col, 1 / 2.2) if srgb else col
     c = b.mix(1.0, c, lev, blend='ADD')
     c = b.mix(1.0, c, (0.5, 0.5, 0.5, 1.0), blend='SUBTRACT', clamp=True)
@@ -383,7 +485,7 @@ def _group(srgb):
     view = b.node('ShaderNodeAttribute', attribute_type='OBJECT',
                   attribute_name=f'["{VIEW}"]').outputs["Fac"]
     c = b.mix(view, col, c)
-    t = b.tex(bpy.data.images[IMG_TINT], geo.UV_SRC)
+    t = b.tex(bpy.data.images[IMG_TINT], uv)
     show = b.node('ShaderNodeAttribute', attribute_type='OBJECT',
                   attribute_name=f'["{TINT}"]').outputs["Fac"]
     c = b.mix(b.math('MULTIPLY', show, t.outputs["Alpha"]), c, t.outputs["Color"])
@@ -392,20 +494,28 @@ def _group(srgb):
 
 
 def installed(obj):
-    return obj is not None and any(m.get(STATE) for m in shader.materials(obj))
+    return obj is not None and any(m.get(STATE) for m in _all_materials(obj))
 
 
 def _install(obj, img):
     """The group after every node of img on uv_normal; False when there is none."""
     _neutral()
-    ng = _group(img.colorspace_settings.name.lower().startswith("srgb"))
+    srgb = img.colorspace_settings.name.lower().startswith("srgb")
+    tiled = tile_index(obj) is not None
+    if tiled:                       # the tile's material (GN sets it), on the tile view UV
+        from ..baking import tiles_view
+        ng = _group(srgb, tiles_view._uv_name())
+        mats = _tile_materials(obj)
+    else:
+        ng = _group(srgb)
+        mats = shader.materials(obj)
     found = False
-    for mat in shader.materials(obj):
+    for mat in mats:
         nt = mat.node_tree
         st = json.loads(mat.get(STATE, "")) if mat.get(STATE) else {"nodes": [], "links": []}
         done = {n for n, _g in st["nodes"]}
         for n in [n for n in nt.nodes if n.type == 'TEX_IMAGE' and n.image == img
-                  and shader._reads_uv_normal(n)]:
+                  and (tiled or shader._reads_uv_normal(n))]:
             found = True
             if n.name in done:
                 continue
@@ -426,7 +536,7 @@ def _install(obj, img):
 
 
 def uninstall(obj):
-    for mat in shader.materials(obj):
+    for mat in _all_materials(obj):
         raw = mat.get(STATE)
         if not raw:
             continue
@@ -450,9 +560,14 @@ def uninstall(obj):
 
 
 def _drop_data():
-    ng = bpy.data.node_groups.get(GROUP)
-    if ng is not None and ng.users == 0:
-        bpy.data.node_groups.remove(ng)
+    for gname in (GROUP, f"{GROUP}_tile"):
+        ng = bpy.data.node_groups.get(gname)
+        if ng is not None and ng.users == 0:
+            bpy.data.node_groups.remove(ng)
+    tmp = bpy.data.meshes.get(TMP_MESH)
+    if tmp is not None and tmp.users == 0:
+        bpy.data.meshes.remove(tmp)
+    _tile_mesh.clear()
     for name in (IMG_LEVEL, IMG_BLUR, IMG_WEIGHT, IMG_TINT):
         img = bpy.data.images.get(name)
         if img is not None and img.users == 0:
@@ -483,7 +598,7 @@ def stop(obj=None):
 def set_view(obj, on):
     obj[VIEW] = 1 if on else 0
     obj.update_tag()
-    for mat in shader.materials(obj):
+    for mat in _all_materials(obj):
         mat.node_tree.update_tag()
     _redraw()
 
@@ -677,7 +792,7 @@ def apply(obj, st, scene, progress=None):
         del up
     step(3)
     if st.q_blur:
-        owner, _face, _ = geo.raster_islands(obj.data, geo.UV_SRC, c["seams"].island, tex)
+        owner, _face, _ = geo.raster_islands(_mesh(obj), geo.UV_SRC, c["seams"].island, tex)
         del _face
         step(4)
         blur(rgb, owner, c["seams"], c["boxes"], _sigma(st.blur_px, tex, tex), into=True,

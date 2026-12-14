@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Texture Tiles: tiles only, Seam Fix per tile (2026-12-14)
+
+- A tiled object's bakes (05, 07, Finalize) make only the tiles' ALB_ / NOR_; the object's
+  own ALB_ / NOR_ on uv_normal only with Advanced > One texture for the whole object (debug).
+  Steps 05 / 07, Lock and Finalize count the tiles; Export checks each tile's files.
+- Level / Blur Seam: a Texture dropdown picks the tile's ALB_ - the seams of that tile's
+  faces on its uv_tiles square, preview in the tile's material, Apply into its file.
+
 ### Texture Tiles v2: UV Check, Update Paint UV, 05-06-07 Textures (2026-12-14)
 
 - UV Check (03, Texture Tiles box): checks uv_tiles and uv_normal for Folded, Overlapping,

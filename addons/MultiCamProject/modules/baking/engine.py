@@ -964,12 +964,13 @@ def bake_albedo_steps(context, obj, _whole=False):
     from . import route
     from . import tiles_bake
     if tiles_bake.is_on(obj) and not _whole:
-        # Texture Tiles: the object's own ALB_ on uv_normal (the Baked view) when it is not
-        # current, then one ALB_ per tile through uv_tiles (only the ones not current)
+        # Texture Tiles: one ALB_ per tile through uv_tiles (only the ones not current); the
+        # object's own ALB_ on uv_normal only with Advanced > One texture (debug) - the tile
+        # bake makes BAo_ / the projection / the paint files it needs itself
         from ... import steps
         t0 = time.perf_counter()
         steps.forget()
-        if not steps.alb_fresh(obj):
+        if not steps._merged(obj) and not steps.whole_alb_fresh(obj):
             yield jobs.Step("ALB_ of the whole object (uv_normal)", 0.0)
             yield from bake_albedo_steps(context, obj, _whole=True)
         yield jobs.Step("ALB_ of each tile (uv_tiles)", 0.0)

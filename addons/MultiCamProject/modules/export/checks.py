@@ -350,6 +350,20 @@ def check_textures(obj, scene):
     d = common.data(obj)
     s = common.settings(scene)
     out = []
+    from ...panels import tiles_merged
+    if tiles_merged(obj):               # Texture Tiles: each tile's ALB_ / NOR_ is exported
+        from ..baking import tiles_view
+        from . import tiles
+        t = tiles.tiles_of(obj)
+        ft, _o = tiles.face_tiles(obj)
+        for k, (alb, nor) in enumerate(tiles_view.tile_images(obj)):
+            if k >= len(t.tiles) or not (ft == k).any():
+                continue
+            for img, label in ((alb, "ALB_"), (nor, "NOR_")):
+                if img is None or not common.file_ok(img):
+                    out.append(Issue(obj.name, 'NOT_BAKED',
+                                     f"tile {t.tiles[k].name}: no {label}", WARNING))
+        return out
     if d.alb_image is None:
         return [Issue(obj.name, 'NOT_BAKED', "not baked", WARNING)] if common.has_uv_normal(obj) else []
     from ..tex_override import core as tex

@@ -102,8 +102,45 @@ def bao_fresh(obj):
             and not fingerprint.ba_outdated(obj))
 
 
+def _merged(obj):
+    """Texture Tiles without the whole-object textures (debug off): the tiles are 05 / 07."""
+    from .panels import tiles_merged
+    try:
+        return tiles_merged(obj)
+    except Exception:       # noqa: BLE001 - a step state never breaks on the tiles
+        return False
+
+
+def tiles_fresh(obj, kind, scene=None):
+    """Every tile with faces has a current ALB_ (kind 'ALB') / NOR_ ('NOR')."""
+    from .modules.baking import tiles_bake
+    from .modules.export import tiles
+    scene = scene or bpy.context.scene
+    t = tiles.tiles_of(obj)
+    ft, _o = tiles.face_tiles(obj)
+    used = [k for k in range(len(t.tiles)) if (ft == k).any()]
+    return bool(used) and all(tiles_bake.kind_state(obj, k, scene, kind) == 'ok'
+                              for k in used)
+
+
+def tiles_made(obj, kind):
+    """Some tile has its ALB_ / NOR_ file."""
+    from .modules.export import tiles
+    t = tiles.tiles_of(obj)
+    return any(_file_there(x.alb_image if kind == 'ALB' else x.nor_image) for x in t.tiles)
+
+
 def alb_fresh(obj):
-    """05: ALB_ is on disk and matches its route's inputs (BAo_, the projection, the paint)."""
+    """05: ALB_ is on disk and matches its route's inputs (BAo_, the projection, the paint).
+    Texture Tiles (whole-object textures off): every tile's ALB_."""
+    d = _bake(obj)
+    if d is not None and not d.handmade and _merged(obj):
+        return tiles_fresh(obj, 'ALB')
+    return whole_alb_fresh(obj)
+
+
+def whole_alb_fresh(obj):
+    """The object's own ALB_ on uv_normal (alb_fresh without the tiles)."""
     from .modules.baking import common, fingerprint
     d = _bake(obj)
     if d is None or d.alb_image is None or not common.file_ok(d.alb_image):
@@ -144,14 +181,23 @@ def _needs_bao(obj):
 
 
 def nor_fresh(obj):
-    """07: NOR_ is on disk and made from the current ALB_ (its inpaint) and settings."""
+    """07: NOR_ is on disk and made from the current ALB_ (its inpaint) and settings.
+    Texture Tiles (whole-object textures off): every tile's NOR_ (and ALB_)."""
+    d = _bake(obj)
+    if d is not None and not d.handmade and _merged(obj):
+        return tiles_fresh(obj, 'ALB') and tiles_fresh(obj, 'NOR')
+    return whole_nor_fresh(obj)
+
+
+def whole_nor_fresh(obj):
+    """The object's own NOR_ on uv_normal (nor_fresh without the tiles)."""
     from .modules.baking import common, normal
     d = _bake(obj)
     if d is None or d.nor_image is None or not common.file_ok(d.nor_image):
         return False
     if d.handmade or d.nor_mode == 'LOAD':     # Load (TexOverride): its file is the result
         return True
-    return alb_fresh(obj) and not normal.nor_outdated(obj)
+    return whole_alb_fresh(obj) and not normal.nor_outdated(obj)
 
 
 # ---------------------------------------------------------------- the panels' memo
@@ -208,9 +254,11 @@ def _state(obj, scene):
                 done.add(7)
         if bao_made(obj):
             made.add(3)
-        if (3 in made or loaded) and _file_there(d.alb_image):
+        merged = _merged(obj) and not d.handmade
+        if (3 in made or loaded) and (tiles_made(obj, 'ALB') if merged
+                                      else _file_there(d.alb_image)):
             made.add(5)
-            if _file_there(d.nor_image):
+            if tiles_made(obj, 'NOR') if merged else _file_there(d.nor_image):
                 made.add(7)
     if d.locked:
         stage = 'LOCKED'
