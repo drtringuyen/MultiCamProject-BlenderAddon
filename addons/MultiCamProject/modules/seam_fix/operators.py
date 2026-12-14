@@ -4,7 +4,7 @@ import time
 import bmesh
 import bpy
 
-from . import bake, direct, files, maps, shader
+from . import bake, direct, files, maps, shader, tile_helper
 from . import geometry as geo
 
 MASK_RES = 4096         # SF_mask_ at most (the blend width is a few texels)
@@ -13,6 +13,33 @@ LEVEL_RES = 2048        # SF_level_ at most (its offsets are smooth)
 
 def settings(context):
     return context.scene.multicamproject_seamfix
+
+
+def subject(context, create=False):
+    """The object Seam Fix works on: the active one - or, on a Texture Tiles object, the
+    helper of its chosen tile (made when `create`; None while there is none)."""
+    obj = context.active_object
+    if obj is None or tile_helper.is_helper(obj):
+        return obj
+    h = tile_helper.helper_of(obj)
+    if h is not None:
+        return h
+    k = direct.tile_index(obj)
+    if k is None:
+        return obj
+    return tile_helper.make(context, obj, k) if create else None
+
+
+def why_not_active(context):
+    """'' or why Seam Fix cannot start / go on for the active object (tiles included)."""
+    obj = context.active_object
+    if obj is None or obj.type != 'MESH':
+        return "Select a mesh"
+    if not tile_helper.is_helper(obj) and tile_helper.helper_of(obj) is None:
+        k = direct.tile_index(obj)
+        if k is not None:
+            return tile_helper.why_not(obj, k)
+    return _why_not(subject(context))
 
 
 def _why_not(obj):
@@ -27,9 +54,11 @@ def _why_not(obj):
     img = shader.albedo(obj)
     if img is None:
         return f"No albedo image on {geo.UV_SRC} (an image into Base Color)"
+    owner = tile_helper.owner_of(obj) if tile_helper.is_helper(obj) else None
     for mat in shader.materials(obj):
         for n, _kind in shader.image_nodes(mat):
-            others = [o.name for o in bpy.data.objects if o is not obj and o.type == 'MESH'
+            others = [o.name for o in bpy.data.objects if o is not obj and o is not owner
+                      and o.type == 'MESH'
                       and any(s.material and s.material.node_tree and any(
                           m.type == 'TEX_IMAGE' and m.image == n.image
                           for m in s.material.node_tree.nodes) for s in o.material_slots)]
@@ -90,7 +119,7 @@ class _SeamFixOp:
 
     @classmethod
     def poll(cls, context):
-        why = _why_not(context.active_object)
+        why = why_not_active(context)
         if why:
             cls.poll_message_set(why)
         return not why
@@ -105,7 +134,11 @@ class MULTICAMPROJECT_OT_seamfix_fix(_SeamFixOp, bpy.types.Operator):
 
     def execute(self, context):
         t0 = time.time()
-        obj = context.active_object
+        try:
+            obj = subject(context, create=True)
+        except RuntimeError as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
         st = settings(context)
         _prepare(context, obj)
         me = obj.data
@@ -127,7 +160,10 @@ class MULTICAMPROJECT_OT_seamfix_fix(_SeamFixOp, bpy.types.Operator):
                f"{data.get('shrunk', 0)} islands shrunk, "
                f"{data.get('reads_suppressed', 0):.0%} of reads faded out")
         if seams.overlap_faces:
-            _select_faces(context, obj, seams.overlap_faces)
+            if tile_helper.is_helper(obj):
+                tile_helper.select_on_owner(context, obj, seams.overlap_faces)
+            else:
+                _select_faces(context, obj, seams.overlap_faces)
             self.report({'WARNING'}, msg + f" - {len(seams.left_out)} overlapping islands "
                         "left out (selected)")
         else:
@@ -143,7 +179,11 @@ class MULTICAMPROJECT_OT_seamfix_level(_SeamFixOp, bpy.types.Operator):
 
     def execute(self, context):
         t0 = time.time()
-        obj = context.active_object
+        try:
+            obj = subject(context, create=True)
+        except RuntimeError as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
         st = settings(context)
         _prepare(context, obj)
         img = shader.albedo(obj)
@@ -173,21 +213,25 @@ class MULTICAMPROJECT_OT_seamfix_bake(_SeamFixOp, bpy.types.Operator):
     def poll(cls, context):
         if not super().poll(context):
             return False
-        if not shader.installed(context.active_object):
+        if not shader.installed(subject(context)):
             cls.poll_message_set("Run Fix Seam or Seam-leveling first")
             return False
         return True
 
     def execute(self, context):
         t0 = time.time()
-        obj = context.active_object
+        obj = subject(context)
         if context.mode != 'OBJECT':
             bpy.ops.object.mode_set(mode='OBJECT')
+        was = obj.hide_select
+        obj.hide_select = False             # a tile's helper: bake selects it for a moment
         try:
             data = bake.bake(obj, settings(context).bake_margin)
         except RuntimeError as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
+        finally:
+            obj.hide_select = was
         obj["seamfix_state"] = "baked"
         obj["seamfix_stale"] = 0
         data["seconds"] = round(time.time() - t0, 1)
@@ -213,11 +257,11 @@ class MULTICAMPROJECT_OT_seamfix_mode(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        obj = context.active_object
+        obj = subject(context)
         return obj is not None and obj.type == 'MESH' and shader.installed(obj)
 
     def execute(self, context):
-        obj = context.active_object
+        obj = subject(context)
         if self.mode == 3 and obj.get("seamfix_state") != "baked":
             self.report({'WARNING'}, "Nothing baked yet")
             return {'CANCELLED'}
@@ -235,12 +279,12 @@ class MULTICAMPROJECT_OT_seamfix_select_overlaps(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        obj = context.active_object
+        obj = subject(context)
         return obj is not None and obj.type == 'MESH' \
             and obj.data.attributes.get(geo.OVERLAP) is not None
 
     def execute(self, context):
-        obj = context.active_object
+        obj = subject(context)
         if context.mode != 'OBJECT':
             bpy.ops.object.mode_set(mode='OBJECT')
         attr = obj.data.attributes[geo.OVERLAP]
@@ -248,7 +292,10 @@ class MULTICAMPROJECT_OT_seamfix_select_overlaps(bpy.types.Operator):
         if not faces:
             self.report({'INFO'}, "No overlapping islands")
             return {'CANCELLED'}
-        _select_faces(context, obj, faces)
+        if tile_helper.is_helper(obj):
+            tile_helper.select_on_owner(context, obj, faces)
+        else:
+            _select_faces(context, obj, faces)
         return {'FINISHED'}
 
 
@@ -261,16 +308,23 @@ class MULTICAMPROJECT_OT_seamfix_reset(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        obj = context.active_object
+        obj = subject(context)
         return obj is not None and obj.type == 'MESH' and (
-            shader.installed(obj) or obj.data.uv_layers.get(geo.UV_NEW) is not None
+            tile_helper.is_helper(obj)
+            or shader.installed(obj) or obj.data.uv_layers.get(geo.UV_NEW) is not None
             or obj.data.uv_layers.get(geo.UV_FIX) is not None)
 
     def execute(self, context):
-        obj = context.active_object
+        obj = subject(context)
         if context.mode != 'OBJECT':
             bpy.ops.object.mode_set(mode='OBJECT')
         files.reset(obj)
+        if tile_helper.is_helper(obj):      # a tile: the helper goes, nothing was written
+            owner = tile_helper.owner_of(obj)
+            if owner is not None:
+                tile_helper.remove(owner)
+                self.report({'INFO'}, f"{owner.name}: Seam Fix on the tile dropped")
+                return {'FINISHED'}
         self.report({'INFO'}, f"{obj.name}: back to {geo.UV_SRC} and the original images")
         return {'FINISHED'}
 
@@ -285,7 +339,7 @@ class MULTICAMPROJECT_OT_seamfix_apply(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        obj = context.active_object
+        obj = subject(context)
         if obj is None or obj.type != 'MESH' or obj.get("seamfix_state") != "baked":
             cls.poll_message_set("Bake first")
             return False
@@ -296,7 +350,7 @@ class MULTICAMPROJECT_OT_seamfix_apply(bpy.types.Operator):
 
     def invoke(self, context, event):
         try:
-            self._jobs = files.files_to_write(context.active_object)
+            self._jobs = files.files_to_write(subject(context))
         except RuntimeError as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}
@@ -310,14 +364,22 @@ class MULTICAMPROJECT_OT_seamfix_apply(bpy.types.Operator):
                   icon='ERROR')
         for _img, _t, _a, path in getattr(self, "_jobs", []):
             col.label(text=path)
-        col.label(text="Every UV map but uv_new (renamed uv_normal) is deleted.")
+        if tile_helper.is_helper(subject(context)):
+            col.label(text="The tile's faces in uv_tiles get the new layout (uv_new).")
+        else:
+            col.label(text="Every UV map but uv_new (renamed uv_normal) is deleted.")
 
     def execute(self, context):
-        obj = context.active_object
+        obj = subject(context)
         if context.mode != 'OBJECT':
             bpy.ops.object.mode_set(mode='OBJECT')
         try:
             data = files.apply(obj)
+            if tile_helper.is_helper(obj):  # the tile's new layout into uv_tiles
+                owner = tile_helper.owner_of(obj)
+                n = tile_helper.write_back(owner, obj)
+                tile_helper.remove(owner)
+                data["files"].append(f"uv_tiles: {n} loops")
         except RuntimeError as e:
             self.report({'ERROR'}, str(e))
             return {'CANCELLED'}

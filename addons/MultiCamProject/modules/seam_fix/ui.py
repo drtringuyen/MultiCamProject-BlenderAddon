@@ -68,10 +68,22 @@ def draw(layout, context):
     """Level / Blur Seam on ALB_, then Fix Seam / Seam-leveling / Bake, the view toggle,
     Reset / Apply - same in the 3D view and the UV editor."""
     draw_direct(layout, context)
-    obj = context.active_object
-    if direct.installed(obj):       # the preview group sits after ALB_: Fix Seam waits
+    active = context.active_object
+    if direct.installed(active):    # the preview group sits after ALB_: Fix Seam waits
         return
-    why = operators._why_not(obj)
+    from . import tile_helper
+    obj = operators.subject(context)
+    why = operators.why_not_active(context)
+    if obj is not None and tile_helper.is_helper(obj):
+        row = layout.row()
+        row.label(text=f"Fix Seam on tile {obj.name} (the rest shows as wire)",
+                  icon='TEXTURE')
+    elif obj is None:               # a tile, not started: Fix Seam / Seam-leveling start it
+        obj = active
+        if not why:
+            hint = layout.row()
+            hint.active = False
+            hint.label(text="On the tile chosen above (Texture)", icon='TEXTURE')
     if why:
         col = layout.column()
         col.alert = True

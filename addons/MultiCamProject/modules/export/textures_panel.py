@@ -62,11 +62,32 @@ def _fold(layout, key, label, icon, closed=False):
     return body
 
 
-def draw_advanced(layout, obj):
+def draw_switch(layout, obj):
+    """[Tiles | One texture (debug)]: which textures 05 / 06 / 07 work on."""
     t = tiles.tiles_of(obj)
+    row = layout.row(align=True)
+    row.prop(t, "whole_object", text="Tiles", toggle=True, invert_checkbox=True,
+             icon='UV')
+    row.prop(t, "whole_object", text="One texture (debug)", toggle=True, icon='TEXTURE')
+
+
+def draw_advanced(layout, obj):
     body = _fold(layout, "advanced", "Advanced", 'PREFERENCES', closed=True)
     if body is not None:
-        body.prop(t, "whole_object")
+        draw_switch(body, obj)
+
+
+def draw_debug_bar(layout, obj):
+    """05 / 07 while a tiled object shows its whole-object texture: the way back on top."""
+    try:
+        on = tiles.is_on(obj) and tiles.tiles_of(obj).whole_object
+    except Exception:       # noqa: BLE001
+        on = False
+    if not on:
+        return
+    box = layout.box()
+    box.label(text="Texture Tiles: debug view of the whole-object texture", icon='ERROR')
+    draw_switch(box, obj)
 
 
 class MULTICAMPROJECT_PT_Textures(bpy.types.Panel):

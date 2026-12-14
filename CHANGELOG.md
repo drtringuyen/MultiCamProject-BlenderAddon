@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Texture Tiles: Fix Seam per tile, Tiles | One texture switch (2026-12-14)
+
+- Fix Seam / Seam-leveling / Bake / Apply work on the tile chosen in Texture: they run on a
+  helper (the tile's faces, its uv_tiles square as uv_normal, the tile's ALB_); the object
+  shows as wire meanwhile. Apply writes the tile's ALB_ file (backup in _seamfix_backup) and
+  the new layout into the tile's faces of uv_tiles; the tile stays current. Reset drops it.
+- [Tiles | One texture (debug)] switch on top of 05 and 07 while the debug view is on, and in
+  Advanced - the way back to the tiles.
+
 ### Texture Tiles: tiles only, Seam Fix per tile (2026-12-14)
 
 - A tiled object's bakes (05, 07, Finalize) make only the tiles' ALB_ / NOR_; the object's

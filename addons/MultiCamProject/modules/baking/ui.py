@@ -136,6 +136,15 @@ def _draw_original(row, obj):
     cage.prop(d, "cage", text="Cage")
 
 
+def _tiles_debug_bar(layout, obj):
+    """A tiled object in its whole-object debug view: [Tiles | One texture] on top."""
+    from ... import module_manager
+    if obj is None or not module_manager.is_loaded("export"):
+        return
+    from ..export import textures_panel
+    textures_panel.draw_debug_bar(layout, obj)
+
+
 class MULTICAMPROJECT_PT_Baking(bpy.types.Panel):
     """05 Bake Albedo: ALB_ (the Processing material baked onto the object) and NOR_, the
     final 8K textures in MAT_"""
@@ -156,6 +165,7 @@ class MULTICAMPROJECT_PT_Baking(bpy.types.Panel):
         self.layout.label(icon='RENDER_STILL')
 
     def draw(self, context):
+        _tiles_debug_bar(self.layout, context.active_object)
         layout, _open = gate.step_box(self.layout, context, 5)
         from . import jobs
         if jobs.busy():
@@ -474,6 +484,7 @@ class MULTICAMPROJECT_PT_GenerateNormal(bpy.types.Panel):
         self.layout.label(icon='CHECKMARK' if done else 'NORMALS_FACE')
 
     def draw(self, context):
+        _tiles_debug_bar(self.layout, context.active_object)
         layout, _open = gate.step_box(self.layout, context, 7)
         from ... import steps
         from . import jobs

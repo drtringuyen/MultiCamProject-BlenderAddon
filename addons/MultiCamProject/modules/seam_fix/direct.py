@@ -169,6 +169,9 @@ def why_not(obj):
         return "Locked Finish: unlock it in 08 first"
     if shader.installed(obj):
         return "Seam Fix (below) is set up on it - Reset it first"
+    from . import tile_helper
+    if tile_helper.helper_of(obj) is not None:
+        return "Fix Seam (below) runs on a tile - Apply or Reset it first"
     img = albedo(obj)
     if img is None:
         return "No ALB_ on this object"
