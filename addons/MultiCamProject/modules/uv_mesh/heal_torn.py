@@ -1,4 +1,9 @@
-"""Heal Torn UVs (Edit Mode): faces whose corners sit in two islands.
+"""Heal Torn UVs (Edit Mode): faces whose corners sit in two islands, and vertices split
+apart inside an island.
+
+Then every vertex gets one UV on each side of the seams (weld): its corners on one side -
+faces joined by edges that are no seam - that sit apart (teeth along an island border)
+are welded onto one spot.
 
 A torn face has some corners in one island and the others far away - in another island, or
 out in the empty space. It shows as a long sliver or a spike out of an island border, and
@@ -238,6 +243,86 @@ def _heal_pass(faces, uv, med, tile_layer, tiles_map):
     return moved
 
 
+def _fans(v, faces_ok, tile_layer):
+    """v's corners grouped by side: faces around v joined by an edge through v that is no
+    seam (and, with tiles, on the same tile) are on one side."""
+    loops = [lp for lp in v.link_loops if lp.face in faces_ok]
+    index = {lp.face: i for i, lp in enumerate(loops)}
+    parent = list(range(len(loops)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for e in v.link_edges:
+        if e.seam or len(e.link_faces) != 2:
+            continue
+        f1, f2 = e.link_faces
+        if f1 not in index or f2 not in index:
+            continue
+        if tile_layer is not None and f1[tile_layer] != f2[tile_layer]:
+            continue
+        a, b = find(index[f1]), find(index[f2])
+        if a != b:
+            parent[a] = b
+    groups = {}
+    for i, lp in enumerate(loops):
+        groups.setdefault(find(i), []).append(lp)
+    return list(groups.values())
+
+
+_WELD_REACH = 1.0       # weld corners at most this many of the vertex's edge lengths apart
+
+
+def weld(faces, uv, tile_layer=None):
+    """One UV per vertex on each side of the seams: corners of a vertex on the same side
+    (joined by no-seam edges) that sit a little apart - teeth along an island border - are
+    welded onto the spot most of them share, else their middle. Farther apart than about
+    one of its edges is a real split (no seam marked): left alone, and so is a weld that
+    would turn a face over. Returns the vertices welded."""
+    faces_ok = set(faces)
+    ratios = [r for f in faces for r in _edge_ratios(f, uv) if r > 0.0]
+    if not ratios:
+        return 0
+    med = statistics.median(ratios)
+    verts = {v for f in faces for v in f.verts}
+    welded = 0
+    for v in verts:
+        lens = [e.calc_length() for e in v.link_edges]
+        reach = _WELD_REACH * med * (sum(lens) / len(lens) if lens else 0.0)
+        for group in _fans(v, faces_ok, tile_layer):
+            if len(group) < 2:
+                continue
+            spots = []
+            for lp in group:
+                for sp in spots:
+                    if _match(sp[0], lp[uv].uv):
+                        sp[1].append(lp)
+                        break
+                else:
+                    spots.append((lp[uv].uv.copy(), [lp]))
+            if len(spots) < 2:
+                continue
+            if max((a[0] - b[0]).length for a in spots for b in spots) > reach:
+                continue                    # a real split, not teeth
+            spots.sort(key=lambda sp: len(sp[1]), reverse=True)
+            if len(spots[0][1]) * 2 > len(group):
+                target = spots[0][0]
+            else:
+                target = sum((lp[uv].uv for lp in group), group[0][uv].uv * 0.0) / len(group)
+            was = [(lp, lp[uv].uv.copy(), _signed_area(lp.face, uv)) for lp in group]
+            for lp in group:
+                lp[uv].uv = target
+            if any(a * _signed_area(lp.face, uv) < 0.0 for lp, _u, a in was):
+                for lp, u, _a in was:       # it would turn a face over
+                    lp[uv].uv = u
+                continue
+            welded += 1
+    return welded
+
+
 class MULTICAMPROJECT_OT_HealTornUV(bpy.types.Operator):
     """Corners of a face that sit in another island (a sliver or a spike out of the island
     border): put them back where the face's own island has them. On the selected faces
@@ -254,7 +339,7 @@ class MULTICAMPROJECT_OT_HealTornUV(bpy.types.Operator):
         return True
 
     def execute(self, context):
-        found = moved = left = 0
+        found = moved = left = welded = 0
         for obj in context.objects_in_mode_unique_data:
             if obj.type != 'MESH' or obj.data.uv_layers.active is None:
                 continue
@@ -264,14 +349,18 @@ class MULTICAMPROJECT_OT_HealTornUV(bpy.types.Operator):
             if any(f.select for f in faces):
                 faces = [f for f in faces if f.select]
             tiles_map = obj.data.uv_layers.active.name == TILES_UV
-            a, b, c = heal(faces, uv, bm.faces.layers.int.get(TILE_ATTR), tiles_map)
+            tl = bm.faces.layers.int.get(TILE_ATTR)
+            a, b, c = heal(faces, uv, tl, tiles_map)
             found, moved, left = found + a, moved + b, left + c
-            if b:
+            w = weld(faces, uv, tl if tiles_map else None)
+            welded += w
+            if b or w:
                 bmesh.update_edit_mesh(obj.data, loop_triangles=False, destructive=False)
-        if not found:
-            self.report({'INFO'}, "Heal Torn UVs: no torn faces")
+        if not found and not welded:
+            self.report({'INFO'}, "Heal Torn UVs: nothing torn, every vertex in one piece")
             return {'CANCELLED'}
-        msg = f"Heal Torn UVs: {found} torn face(s), {moved} corner(s) moved back"
+        msg = (f"Heal Torn UVs: {found} torn face(s), {moved} corner(s) moved back, "
+               f"{welded} split vertex(es) welded")
         if left:
             msg += f", {left} still torn"
         self.report({'WARNING'} if left else {'INFO'}, msg)
