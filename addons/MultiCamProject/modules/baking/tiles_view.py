@@ -2,10 +2,10 @@
 
 GN-Final is the user's group and stays as it is. A small per-object modifier GN-Tiles
 runs right after it, only while Final is on:
-  1. MCP_TILE_VIEW = uv_tiles - (tile, 0) on every corner (MCP_TILE: the tile of each face,
-     written by export/tiles.write_tile_attr): the tile's own 0-1 layout, which the tile
-     materials read. During an export it goes into uv_normal instead, the one UV map the FBX
-     gets. Never in the view: the UV Editor draws the modifiers' uv_normal in Object Mode
+  1. During an export only: uv_normal = uv_tiles - (tile, 0) on every corner (MCP_TILE: the
+     tile of each face, written by export/tiles.write_tile_attr) - the one UV map the FBX
+     gets. In the view the tile materials read uv_tiles itself (Repeat images: tile k at
+     u + k shows the same pixels), which Edit Mode keeps (a GN-made UV map it drops)
   2. Set Material MAT_<obj>_<tile> on each tile's faces
 It is on in "Baked Tiles" (and always during an export); "Baked" shows the object's own
 MAT_ / ALB_ / NOR_ on uv_normal with GN-Tiles off.
@@ -25,8 +25,12 @@ P = "mcp_bake_"
 
 
 def _uv_name():
+    """The UV map the tile materials read: uv_tiles itself (tile k sits at u + k; a Repeat
+    image is the same there - and Edit Mode keeps it: a GN-made UV map is dropped in Edit
+    Mode, the tiles showed nothing). During an export: uv_normal, which GN-Tiles fills with
+    each tile's own 0-1 layout (the one UV map the FBX gets)."""
     from . import gn_final
-    return common.UV_NORMAL if gn_final._albedo_on else VIEW_UV
+    return common.UV_NORMAL if gn_final._albedo_on else _tiles().UV_FINAL
 
 
 def _tiles():
@@ -151,12 +155,16 @@ def _group(obj):
     sub = b.n("ShaderNodeVectorMath", (-450, -400), operation='SUBTRACT')
     b.link(uvf.outputs["Attribute"], sub.inputs[0])
     b.link(off.outputs["Vector"], sub.inputs[1])
-    st = b.n("GeometryNodeStoreNamedAttribute", (-200, 0), data_type='FLOAT2', domain='CORNER')
-    st.inputs["Name"].default_value = _uv_name()
-    st.label = "Tile layout"
-    b.link(gi.outputs[0], st.inputs["Geometry"])
-    b.link(sub.outputs["Vector"], st.inputs["Value"])
-    g = st.outputs["Geometry"]
+    from . import gn_final
+    g = gi.outputs[0]
+    if gn_final._albedo_on:     # export: the tile layout into uv_normal (the view reads
+        st = b.n("GeometryNodeStoreNamedAttribute", (-200, 0), data_type='FLOAT2',
+                 domain='CORNER')                       # uv_tiles itself)
+        st.inputs["Name"].default_value = common.UV_NORMAL
+        st.label = "Tile layout"
+        b.link(g, st.inputs["Geometry"])
+        b.link(sub.outputs["Vector"], st.inputs["Value"])
+        g = st.outputs["Geometry"]
     g = _color_from_tiles(obj, b, g, tile, sub)
     for k, x in enumerate(_tiles().tiles_of(obj).tiles):
         if x.material is None:
@@ -249,6 +257,8 @@ def sync(obj, final=None):
         for n in mat.node_tree.nodes if mat.node_tree else ():
             if n.name in (P + "uv", P + "normalmap") and n.uv_map != _uv_name():
                 n.uv_map = _uv_name()
+            if n.name in (P + "alb", P + "nor") and n.extension != 'REPEAT':
+                n.extension = 'REPEAT'      # tile k reads its image at u + k
     m.show_viewport = m.show_render = bool(final)
     last = len(obj.modifiers) - 1
     if list(obj.modifiers).index(m) != last:

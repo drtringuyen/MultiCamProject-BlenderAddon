@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fix: Baked Tiles showed nothing in Edit Mode (2026-12-14)
+
+- The tile materials read a UV map GN-Tiles made (MCP_TILE_VIEW); Edit Mode drops
+  GN-made UV maps, so the tiles had no UV there. They read uv_tiles itself now (Repeat
+  images: tile k at u + k shows the same pixels; the Edit Mode tile view stays right).
+  During an export GN-Tiles still writes each tile's 0-1 layout into uv_normal.
+
 ### Texture Tiles: the bar and the view follow the tiles (2026-12-14)
 
 - A tiled object's view is Processing | Baked Tiles (no one-texture Baked view).
