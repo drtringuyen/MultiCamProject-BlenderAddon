@@ -1114,57 +1114,49 @@ class MULTICAMPROJECT_OT_TileTexRefresh(bpy.types.Operator):
 # ---------------------------------------------------------------- panel
 
 def _draw_tex_row(col, context, obj, k, x, kind):
-    """[ALB_ Bed · state] [inpaint][undo] [Bake|Load] [file] [export] [folder] [refresh]."""
+    """The standard texture row (baking/texrow.py): [ALB_ Bed · state] [inpaint][undo]
+    [Bake v] [file] [export] [folder] [refresh]. The name shows the image in the UV Editor
+    with the tile's UVs on it."""
     from ... import module_manager
-    from ..baking import alb_history, tiles_bake
-    from ..baking import ui as bake_ui
+    from ..baking import alb_history, texrow, tiles_bake
     scene = context.scene
     img = x.alb_image if kind == 'ALB' else x.nor_image
     st = tiles_bake.kind_state(obj, k, scene, kind) if obj.mode == 'OBJECT' else ''
     text = f"{'ALB_' if kind == 'ALB' else 'NOR_'} {x.name}"
     if st and st != 'ok':
         text += "  ·  " + {'outdated': "outdated", 'missing': "not baked"}[st]
-    split = col.split(factor=0.3, align=True)
-    left = split.row(align=True)
-    left.alert = st == 'outdated'
-    if img is not None:
-        left.alignment = 'LEFT'
-        op = left.operator("multicamproject.tile_tex_show", text=text,
-                           icon='IMAGE_RGB' if kind == 'ALB' else 'NORMALS_FACE',
-                           emboss=False)
-        op.object_name, op.tile, op.image_name = obj.name, k, img.name
-    else:
-        left.label(text=text, icon='IMAGE_RGB' if kind == 'ALB' else 'NORMALS_FACE')
-    right = split.row(align=True)
     locked = obj.multicamproject_bake.locked
-    if module_manager.is_loaded("image_editor"):
-        sub = right.row(align=True)
-        if kind == 'ALB' and img is not None:
-            sub.enabled = not locked
-            op = sub.operator("multicamproject.inpaint_load", text="", icon='ANCHOR_CENTER')
-            op.kind, op.owner, op.direct, op.tile = 'ALB', obj.name, True, k
-            u = sub.row(align=True)
-            u.enabled = bool(alb_history.count(obj))
-            u.operator("multicamproject.alb_undo", text="",
-                       icon='LOOP_BACK').object_name = obj.name
-        else:
-            for _i in range(2):
-                sub.label(text="", icon='BLANK1')
-        right.separator(factor=0.5)
-    sw = right.row(align=True)
-    sw.enabled = not locked
-    sw.ui_units_x = 5
-    sw.prop(x, "alb_mode" if kind == 'ALB' else "nor_mode", expand=True)
-    right.separator(factor=0.5)
-    if img is not None:
-        def export(row):
-            op = row.operator("multicamproject.tile_tex_export", text="", icon='EXPORT')
-            op.object_name, op.tile, op.kind = obj.name, k, kind
-        bake_ui.draw_file(right, img, extra=export)
-    else:
-        right.label(text="(none yet)")
-    op = right.operator("multicamproject.tile_tex_refresh", text="", icon='FILE_REFRESH')
-    op.object_name, op.tile, op.kind = obj.name, k, kind
+
+    def show(left, label, kw):
+        op = left.operator("multicamproject.tile_tex_show", text=label, emboss=False, **kw)
+        op.object_name, op.tile, op.image_name = obj.name, k, img.name
+
+    def edit(sub):
+        if kind != 'ALB' or img is None or not module_manager.is_loaded("image_editor"):
+            return 0
+        sub.enabled = not locked
+        op = sub.operator("multicamproject.inpaint_load", text="", icon='ANCHOR_CENTER')
+        op.kind, op.owner, op.direct, op.tile = 'ALB', obj.name, True, k
+        u = sub.row(align=True)
+        u.enabled = bool(alb_history.count(obj))
+        u.operator("multicamproject.alb_undo", text="", icon='LOOP_BACK').object_name = obj.name
+        return 2
+
+    def switch(sw):
+        sw.enabled = not locked
+        sw.prop(x, "alb_mode" if kind == 'ALB' else "nor_mode", text="")
+
+    def export(row):
+        op = row.operator("multicamproject.tile_tex_export", text="", icon='EXPORT')
+        op.object_name, op.tile, op.kind = obj.name, k, kind
+
+    def refresh(row):
+        op = row.operator("multicamproject.tile_tex_refresh", text="", icon='FILE_REFRESH')
+        op.object_name, op.tile, op.kind = obj.name, k, kind
+
+    texrow.draw(col, text=text, img=img, icon='IMAGE_RGB' if kind == 'ALB' else 'NORMALS_FACE',
+                show=show, edit=edit, switch=switch, export=export, refresh=refresh,
+                alert=st == 'outdated')
     if tiles_bake.is_load(x, kind) and not tiles_bake.override_available(scene, obj, k, kind):
         r = col.row()
         r.alert = True

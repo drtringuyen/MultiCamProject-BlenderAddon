@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### One texture row everywhere; names open in the UV Editor (2026-12-14)
+
+- Every texture list (06 Inpainting, Tile Textures, Advanced, 07) uses one row layout
+  (baking/texrow.py): name | edit buttons | Bake/Load dropdown | file | export, folder |
+  refresh - the columns line up from row to row.
+- A click on any texture name shows it in the UV Editor: this window's, else its Image
+  Editor turned into one, else a new window. A tile's texture shows with the tile's UVs.
+
 ### Texture Tiles: whole-object texture inside Advanced (2026-12-14)
 
 - A tiled object always shows 05-06-07 Textures; the switch no longer swaps panels.

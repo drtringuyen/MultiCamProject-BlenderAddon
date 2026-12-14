@@ -276,6 +276,52 @@ def _draw_file(row, src):
                       sources.show_prop(src) if sources.has_inpaint(src) else None)
 
 
+def _draw_source_row(col, obj, src):
+    """06's row in the standard layout (baking/texrow.py): [thumbnail name] [inpaint]
+    [reload][remove _inpaint] [the tile's Bake v] [file or original / _inpaint v] [folder].
+    The name shows the image in the UV Editor (a tile's ALB_: with the tile's UVs)."""
+    from ..baking import texrow
+    done = sources.has_inpaint(src)
+    x = sources._tile(src)
+    name = (f"ALB_ {x.name}" if x is not None
+            else f"{sources.KINDS[src.kind]}" if src.kind != 'BG'
+            else f"BG {src.owner.name}")
+    img = sources.current(src)
+    show = None
+    if x is not None and img is not None:
+        def show(left, label, kw):
+            op = left.operator("multicamproject.tile_tex_show", text=label, emboss=False, **kw)
+            op.object_name, op.tile, op.image_name = obj.name, src.tile, img.name
+
+    def edit(sub):
+        n = 1
+        if x is not None:
+            sources.draw_tile_button(sub, src)       # [inpaint][undo]
+            n = 2
+        else:
+            sources.draw_button(sub, src.kind, src.owner)
+        if sources.inpaint_image(src) is not None:
+            for op_id, icon in (("multicamproject.inpaint_reload", 'FILE_REFRESH'),
+                                ("multicamproject.inpaint_remove", 'TRASH')):
+                if n >= texrow.EDIT_SLOTS:
+                    break
+                op = sub.operator(op_id, text="", icon=icon)
+                op.kind, op.owner = src.kind, src.owner.name
+                n += 1
+        return n
+
+    switch = None
+    if x is not None:
+        def switch(sw):
+            sw.enabled = not obj.multicamproject_bake.locked
+            sw.prop(x, "alb_mode", text="")
+
+    texrow.draw(col, text=name + ("  ·  inpainted" if done else ""), img=img,
+                icon_kw=thumbs.kw(img, 'CHECKMARK' if done else 'IMAGE_DATA'),
+                show=show, edit=edit, switch=switch,
+                file_show=sources.show_prop(src) if done else None)
+
+
 class MULTICAMPROJECT_PT_Inpainting(bpy.types.Panel):
     """06. Final Texture Fix: Inpainting - the active object's images to inpaint: ALB_, BAo_
     and its cameras' photos. Each opens in the Image Editor with Inpaint on; a saved one is <name>_inpaint
@@ -311,27 +357,9 @@ class MULTICAMPROJECT_PT_Inpainting(bpy.types.Panel):
         if inpaint.active() is not None:
             layout.label(text=f"Inpaint open on {inpaint.active().alb_name}", icon='PAUSE')
         col = layout.column(align=True)
+        from ..baking import texrow
         for src in sources.object_sources(obj):
-            done = sources.has_inpaint(src)
-            x = sources._tile(src)
-            name = (f"ALB_ {x.name}" if x is not None
-                    else f"{sources.KINDS[src.kind]}" if src.kind != 'BG'
-                    else f"BG {src.owner.name}")
-            split = col.split(factor=0.3, align=True)
-            split.label(text=name + ("  ·  inpainted" if done else ""),
-                        **thumbs.kw(sources.current(src),
-                                    'CHECKMARK' if done else 'IMAGE_DATA'))
-            row = split.row(align=True)
-            _draw_file(row, src)
-            if x is not None:
-                sources.draw_tile_button(row, src)
-            else:
-                sources.draw_button(row, src.kind, src.owner)
-            if sources.inpaint_image(src) is not None:
-                for op_id, icon in (("multicamproject.inpaint_reload", 'FILE_REFRESH'),
-                                    ("multicamproject.inpaint_remove", 'TRASH')):
-                    op = row.operator(op_id, text="", icon=icon)
-                    op.kind, op.owner = src.kind, src.owner.name
+            _draw_source_row(col, obj, src)
         hint = layout.column(align=True)
         hint.active = False
         if sources.tiled(obj):

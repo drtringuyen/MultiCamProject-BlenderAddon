@@ -1142,10 +1142,32 @@ class MULTICAMPROJECT_OT_LockFinish(bpy.types.Operator):
         return _start_bake(self, context, "Rebake", [obj], True, s.nor_source, "Rebaked")
 
 
+def uv_editor(context):
+    """The UV Editor to show an image in: one of this window (the biggest), else its biggest
+    Image Editor turned into a UV Editor, else a new window with one. (window, area)."""
+    win = context.window
+    areas = [a for a in win.screen.areas if a.type == 'IMAGE_EDITOR']
+    if areas:
+        uv = [a for a in areas if a.ui_type == 'UV']
+        area = max(uv or areas, key=lambda a: a.width * a.height)
+        if area.ui_type != 'UV':
+            area.ui_type = 'UV'
+        return win, area
+    before = set(context.window_manager.windows[:])
+    bpy.ops.wm.window_new()
+    new = [w for w in context.window_manager.windows if w not in before]
+    if not new:
+        return None, None
+    win = new[0]
+    area = max(win.screen.areas, key=lambda a: a.width * a.height)
+    area.ui_type = 'UV'
+    return win, area
+
+
 class MULTICAMPROJECT_OT_ShowImage(bpy.types.Operator):
-    """Show this image in the Image / UV Editor of this window"""
+    """Show this image in the UV Editor (this window's, else a new window with one)"""
     bl_idname = "multicamproject.show_image"
-    bl_label = "Show in Image Editor"
+    bl_label = "Show in UV Editor"
     bl_options = {'INTERNAL'}
 
     image_name: bpy.props.StringProperty()
@@ -1155,17 +1177,15 @@ class MULTICAMPROJECT_OT_ShowImage(bpy.types.Operator):
         if img is None:
             self.report({'WARNING'}, f"{self.image_name} is gone")
             return {'CANCELLED'}
-        areas = [a for a in context.window.screen.areas if a.type == 'IMAGE_EDITOR']
-        if not areas:
-            self.report({'WARNING'}, "No Image / UV Editor in this window - open one, then "
-                                     "click again")
+        win, area = uv_editor(context)
+        if area is None:
+            self.report({'WARNING'}, "Could not open a UV Editor")
             return {'CANCELLED'}
-        area = max(areas, key=lambda a: a.width * a.height)
         sp = area.spaces.active
         sp.image = img
         region = next((r for r in area.regions if r.type == 'WINDOW'), None)
         if region is not None:
-            with context.temp_override(window=context.window, area=area, region=region,
+            with context.temp_override(window=win, area=area, region=region,
                                        space_data=sp):
                 try:
                     bpy.ops.image.view_all(fit_view=True)
