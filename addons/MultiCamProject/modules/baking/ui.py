@@ -360,7 +360,12 @@ class MULTICAMPROJECT_PT_Baking(bpy.types.Panel):
             elif sources.draw_ready(obj):
                 sources.draw_button(left, 'ALB', obj)  # 06: inpaint ALB_ (greyed on Load)
 
-        if switches and module_manager.is_loaded("tex_override"):
+        if switches and steps._merged(obj):        # Texture Tiles: the tiles' Bake | Load
+            from ..export import tiles as tiles_mod
+            tiles_mod.draw_tile_switch(left, obj, 'ALB')
+            left.separator(factor=0.5)
+            tiles_mod.draw_tile_switch(left, obj, 'NOR')
+        elif switches and module_manager.is_loaded("tex_override"):
             from ..tex_override import ui as tex_ui
             tex_ui.draw_switch(left, obj, 'ALB', refresh=True)
             inpaint()
@@ -369,7 +374,8 @@ class MULTICAMPROJECT_PT_Baking(bpy.types.Panel):
         else:
             left.operator("multicamproject.bake_albedo", text="05. Bake Albedo",
                           icon='RENDER_STILL')
-            inpaint()
+            if not steps._merged(obj):     # a tile's ALB_ is inpainted in its own row
+                inpaint()
         draw_green(left)
         # 08 at the middle pad: the object's lock (Lock Finish / Unlock)
         draw_lock(right, obj)

@@ -1067,7 +1067,9 @@ class MULTICAMPROJECT_OT_BakeFinal(bpy.types.Operator):
                 linking.center_origin_kept(o)
         from ... import steps
         steps.forget()
-        rebake = [o for o in objs if common.data(o).alb_mode != 'LOAD' and not steps.alb_fresh(o)]
+        # the one-texture ALB_ baked new drops its _inpaint (tiles: each tile's own mode)
+        rebake = [o for o in objs if not steps._merged(o)
+                  and common.data(o).alb_mode != 'LOAD' and not steps.alb_fresh(o)]
         dropped = [o.name for o in rebake if drop_alb_inpaint(o, scene)]
         log = [f"ALB_ inpaint dropped: {', '.join(dropped)}"] if dropped else []
         finish = _finisher("Baked Final", len(objs))

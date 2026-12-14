@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Texture Tiles: the bar and the view follow the tiles (2026-12-14)
+
+- A tiled object's view is Processing | Baked Tiles (no one-texture Baked view).
+- The 04 / 05 bar's ALB_ / NOR_ dropdowns set every tile's Bake | Load (Load shows when
+  all tiles are on Load). Load is offered only when every tile's file is in 02.Overrides
+  ("Load (not found)" stays on Bake); then an export button beside it writes the tiles
+  there and picks Load. Each tile row has the same Bake | Load rule.
+- Finalize follows each tile's own mode; the bar's inpaint button is per tile now (rows).
+
 ### Fix: 03 / 05 / 07 outdated again and again in Edit Mode (2026-12-14)
 
 - In Edit Mode the mesh data reads empty: the stamps saw "mesh shape, uv_normal changed"

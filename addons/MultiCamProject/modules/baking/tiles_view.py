@@ -238,7 +238,7 @@ def sync(obj, final=None):
         return
     if final is None:
         final = gn_final.is_final(obj)
-    final = bool(final) and (_tiles().tiles_of(obj).final_tiles or gn_final._albedo_on)
+    final = bool(final)         # Texture Tiles: Baked is always the tiles (2026-12-14)
     m = _modifier(obj)
     if m is None:
         if not final:

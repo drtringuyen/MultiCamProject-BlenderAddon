@@ -99,6 +99,89 @@ _MODE_ITEMS = (('BAKE', "Bake", "05 / 07 bake this tile's texture into 01.Bake")
 _mode_busy = set()
 
 
+def _pick_items_make():
+    """[ALB_Bake, ALB_Load] (NOR_), fixed tuples (Blender keeps no copy of dynamic item
+    strings): Load is greyed out as "(not found)" until 02.Overrides has the file(s)."""
+    out = {}
+    for kind, n, step in (('ALB', "ALB_", "05 bakes"), ('NOR', "NOR_", "07 generates")):
+        bake = ('BAKE', f"{n}Bake", f"{step} {n} into 01.Bake", 'NONE', 0)
+        out[(kind, True)] = (bake, ('LOAD', f"{n}Load", f"{n} is the finished file in "
+                                    "02.Overrides - nothing is baked", 'NONE', 1))
+        out[(kind, False)] = (bake, ('LOAD', f"{n}Load (not found)",
+                                     f"Not every tile has its {n} in 02.Overrides - export "
+                                     "them first (the button beside it: export, then Load). "
+                                     "Picking it stays on Bake", 'ERROR', 1))
+    return out
+
+
+_PICK_ITEMS = _pick_items_make()
+
+
+def loads_available(obj, kind, scene=None, k=None):
+    """Every tile's (or tile k's) ALB_ / NOR_ file is in 02.Overrides."""
+    from ..baking import tiles_bake
+    scene = scene or bpy.context.scene
+    t = tiles_of(obj)
+    ks = range(len(t.tiles)) if k is None else (k,)
+    return bool(len(t.tiles)) and all(tiles_bake.override_available(scene, obj, i, kind)
+                                      for i in ks)
+
+
+def _mode_attr(kind):
+    return "alb_mode" if kind == 'ALB' else "nor_mode"
+
+
+def set_all_modes(obj, kind, want):
+    """Every tile's ALB_ / NOR_ to Bake or Load (Load only when every file is there). A
+    loaded NOR_ takes its loaded ALB_ with it, as the one-texture switch does."""
+    if obj.multicamproject_bake.locked:
+        return False
+    scene = bpy.context.scene
+    if want == 'LOAD' and not loads_available(obj, kind, scene):
+        want = 'BAKE'
+    for x in tiles_of(obj).tiles:
+        if getattr(x, _mode_attr(kind)) != want:
+            setattr(x, _mode_attr(kind), want)
+    if kind == 'NOR' and want == 'LOAD' and loads_available(obj, 'ALB', scene):
+        set_all_modes(obj, 'ALB', 'LOAD')
+    from ..baking import gn_final
+    if gn_final.get_modifier(obj) is not None and not gn_final.is_final(obj):
+        gn_final.set_final(obj, scene, True)        # see what was picked: Baked Tiles
+    return want == 'LOAD'
+
+
+def _all_pick_items(t, _c, kind):
+    return _PICK_ITEMS[(kind, loads_available(t.id_data, kind))]
+
+
+def _all_pick_get(t, kind):
+    return 1 if len(t.tiles) and all(getattr(x, _mode_attr(kind)) == 'LOAD'
+                                     for x in t.tiles) else 0
+
+
+def _all_pick_set(t, kind, value):
+    set_all_modes(t.id_data, kind, 'LOAD' if value else 'BAKE')
+
+
+def _tile_index(x):
+    t = tiles_of(x.id_data)
+    return next((i for i, y in enumerate(t.tiles) if y.uid == x.uid), None)
+
+
+def _one_pick_items(x, _c, kind):
+    k = _tile_index(x)
+    return _PICK_ITEMS[(kind, k is not None and loads_available(x.id_data, kind, k=k))]
+
+
+def _one_pick_set(x, kind, value):
+    k = _tile_index(x)
+    if k is None or x.id_data.multicamproject_bake.locked:
+        return
+    want = 'LOAD' if value == 1 and loads_available(x.id_data, kind, k=k) else 'BAKE'
+    if getattr(x, _mode_attr(kind)) != want:
+        setattr(x, _mode_attr(kind), want)
+
+
 def _mode_changed(x, kind):
     """Bake | Load of one tile texture: Load points the image at 02.Overrides (back to Bake
     when the file is not there), Bake at its baked file in 01.Bake (none: Not baked)."""
@@ -163,6 +246,17 @@ class MULTICAMPROJECT_PG_Tile(bpy.types.PropertyGroup):
                            update=lambda s, c: _mode_changed(s, 'ALB'))
     nor_mode: EnumProperty(name="NOR_", items=_MODE_ITEMS, default='BAKE',
                            update=lambda s, c: _mode_changed(s, 'NOR'))
+    # the dropdowns of alb_mode / nor_mode: Bake | Load, Load only with the file
+    alb_pick: EnumProperty(name="ALB_", items=lambda s, c: _one_pick_items(s, c, 'ALB'),
+                           get=lambda s: 1 if s.alb_mode == 'LOAD' else 0,
+                           set=lambda s, v: _one_pick_set(s, 'ALB', v), options={'SKIP_SAVE'},
+                           description="This tile's ALB_: Bake (05, 01.Bake) or Load "
+                                       "(02.Overrides)")
+    nor_pick: EnumProperty(name="NOR_", items=lambda s, c: _one_pick_items(s, c, 'NOR'),
+                           get=lambda s: 1 if s.nor_mode == 'LOAD' else 0,
+                           set=lambda s, v: _one_pick_set(s, 'NOR', v), options={'SKIP_SAVE'},
+                           description="This tile's NOR_: Bake (07, 01.Bake) or Load "
+                                       "(02.Overrides)")
 
 
 class MULTICAMPROJECT_PG_TilePart(bpy.types.PropertyGroup):
@@ -216,8 +310,21 @@ class MULTICAMPROJECT_PG_Tiles(bpy.types.PropertyGroup):
     parts: CollectionProperty(type=MULTICAMPROJECT_PG_TilePart)
     next_uid: IntProperty(default=1)
     built: StringProperty()         # unused (old automatic builds); kept in the manifest
-    final_tiles: BoolProperty(default=True)     # Baked shows the tiles (uv_tiles), else
-                                                # the object's own ALB_ / NOR_ (uv_normal)
+    final_tiles: BoolProperty(default=True)     # unused since 2026-12-14: a tiled object's
+                                                # Baked view is always Baked Tiles
+    # the 04 / 05 bar: every tile at once - Load only when every tile has its file
+    alb_pick: EnumProperty(name="ALB_", items=lambda s, c: _all_pick_items(s, c, 'ALB'),
+                           get=lambda s: _all_pick_get(s, 'ALB'),
+                           set=lambda s, v: _all_pick_set(s, 'ALB', v),
+                           options={'SKIP_SAVE'},
+                           description="Every tile's ALB_: Bake (05, 01.Bake) or Load "
+                                       "(02.Overrides; each tile can differ below)")
+    nor_pick: EnumProperty(name="NOR_", items=lambda s, c: _all_pick_items(s, c, 'NOR'),
+                           get=lambda s: _all_pick_get(s, 'NOR'),
+                           set=lambda s, v: _all_pick_set(s, 'NOR', v),
+                           options={'SKIP_SAVE'},
+                           description="Every tile's NOR_: Bake (07, 01.Bake) or Load "
+                                       "(02.Overrides; each tile can differ below)")
     show_textures: BoolProperty(name="Tile Textures", default=True,
                                 description="Each tile's ALB_ / NOR_: Bake | Load, show, "
                                             "inpaint, export")
@@ -1065,6 +1172,66 @@ def _tile_image(obj, k, kind):
     return x.alb_image if kind == 'ALB' else x.nor_image
 
 
+def draw_tile_switch(layout, obj, kind):
+    """04 / 05 bar of a tiled object: [ALB_Bake v] for every tile, and while 02.Overrides
+    lacks a tile's file (its textures made) [export] that writes them there and picks
+    Load."""
+    t = tiles_of(obj)
+    row = layout.row(align=True)
+    row.enabled = not obj.multicamproject_bake.locked
+    row.prop(t, "alb_pick" if kind == 'ALB' else "nor_pick", text="")
+    from ... import steps
+    if not loads_available(obj, kind) and steps.tiles_made(obj, kind):
+        op = row.operator("multicamproject.tile_tex_export_load", text="", icon='EXPORT')
+        op.object_name, op.kind = obj.name, kind
+    return row
+
+
+class MULTICAMPROJECT_OT_TileTexExportLoad(bpy.types.Operator):
+    """Write every tile's texture as you see it into 02.Overrides, then pick Load for them
+    all - Load is only offered once every tile has its file there"""
+    bl_idname = "multicamproject.tile_tex_export_load"
+    bl_label = "Export Tiles to 02.Overrides + Load"
+    bl_options = {'REGISTER'}
+
+    object_name: StringProperty(options={'SKIP_SAVE'})
+    kind: EnumProperty(items=_KIND_ITEMS, options={'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, context, props):
+        n = "ALB_" if props.kind == 'ALB' else "NOR_"
+        return (f"Load needs every tile's {n} in 02.Overrides: write them there as you see "
+                f"them, then Load them all")
+
+    def execute(self, context):
+        obj = bpy.data.objects.get(self.object_name)
+        if obj is None or not is_on(obj):
+            return {'CANCELLED'}
+        if obj.multicamproject_bake.locked:
+            self.report({'WARNING'}, f"{obj.name} is Locked - Unlock first")
+            return {'CANCELLED'}
+        done, missing = [], []
+        for k, x in enumerate(tiles_of(obj).tiles):
+            if _tile_image(obj, k, self.kind) is None:
+                missing.append(x.name)
+                continue
+            r = bpy.ops.multicamproject.tile_tex_export(object_name=obj.name, tile=k,
+                                                        kind=self.kind)
+            if 'FINISHED' not in r:
+                self.report({'ERROR'}, f"Tile {x.name}: export failed - nothing loaded")
+                return {'CANCELLED'}
+            done.append(x.name)
+        n = "ALB_" if self.kind == 'ALB' else "NOR_"
+        if missing:
+            self.report({'WARNING'}, f"{n} of {', '.join(missing)} not made yet (bake first) - "
+                                     f"exported {', '.join(done) or 'none'}, still on Bake")
+            return {'FINISHED'}
+        set_all_modes(obj, self.kind, 'LOAD')
+        self.report({'INFO'}, f"{n} of {', '.join(done)} in 02.Overrides, now Load")
+        _redraw()
+        return {'FINISHED'}
+
+
 class MULTICAMPROJECT_OT_TileTexExport(bpy.types.Operator):
     """Write this tile texture as you see it into 02.Overrides (<name>.png) - pick Load to
     use it from there. An older file there goes to the Recycle Bin"""
@@ -1167,7 +1334,7 @@ def _draw_tex_row(col, context, obj, k, x, kind):
 
     def switch(sw):
         sw.enabled = not locked
-        sw.prop(x, "alb_mode" if kind == 'ALB' else "nor_mode", text="")
+        sw.prop(x, "alb_pick" if kind == 'ALB' else "nor_pick", text="")
 
     def export(row):
         op = row.operator("multicamproject.tile_tex_export", text="", icon='EXPORT')
@@ -1615,7 +1782,8 @@ def _pixel_projection(region):
 _classes = (MULTICAMPROJECT_PG_Tile, MULTICAMPROJECT_PG_TilePart, MULTICAMPROJECT_PG_Tiles,
             MULTICAMPROJECT_OT_TileAdd, MULTICAMPROJECT_OT_TileRemove,
             MULTICAMPROJECT_OT_TileMove, MULTICAMPROJECT_OT_TileRebuild,
-            MULTICAMPROJECT_OT_TileTexExport, MULTICAMPROJECT_OT_TileTexRefresh,
+            MULTICAMPROJECT_OT_TileTexExport, MULTICAMPROJECT_OT_TileTexExportLoad,
+            MULTICAMPROJECT_OT_TileTexRefresh,
             MULTICAMPROJECT_OT_TileTexShow)
 
 

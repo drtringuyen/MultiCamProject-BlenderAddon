@@ -342,7 +342,7 @@ VIEW_ITEMS = (('PROJECTION', "Processing", "The Processing material (MCP_): the 
 
 VIEW_TILES = ('TILES', "Baked Tiles", "Texture Tiles: each tile's own ALB_ / NOR_ on "
               "uv_tiles - what the export writes", 'UV', 2)
-_VIEW_ITEMS_TILES = VIEW_ITEMS + (VIEW_TILES,)
+_VIEW_ITEMS_TILES = (VIEW_ITEMS[0], VIEW_TILES)     # Texture Tiles: no one-texture view
 
 
 def _tiled(obj):
@@ -358,7 +358,7 @@ def _get_obj_view(self):
     from . import gn_final
     if not gn_final.is_final(self):
         return 0
-    return 2 if _tiled(self) and self.multicamproject_tiles.final_tiles else 1
+    return 2 if _tiled(self) else 1
 
 
 def _set_obj_view(self, value):
@@ -372,7 +372,7 @@ def _set_obj_view(self, value):
         objs.append(self)
     for o in objs:
         if _tiled(o) and value:
-            o.multicamproject_tiles.final_tiles = value == 2
+            o.multicamproject_tiles.final_tiles = True
         gn_final.set_final(o, ctx.scene, bool(value))
 
 
