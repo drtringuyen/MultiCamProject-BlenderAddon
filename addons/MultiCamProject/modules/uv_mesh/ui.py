@@ -16,6 +16,7 @@ def draw_row(layout, context):
     row = col.row(align=True)
     row.operator_context = 'INVOKE_REGION_WIN'
     row.operator("multicamproject.project_pin_border", icon='PINNED')
+    row.operator("multicamproject.heal_torn_uv", icon='AUTOMERGE_OFF')
 
 
 class MULTICAMPROJECT_PT_uv_tube(bpy.types.Panel):

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Heal Torn UVs (2026-12-14)
+
+- New button under Project Pin Border (03, uvMesh row): faces whose corners sit in two
+  islands (a sliver or a spike out of an island border - Project Pin Border can leave them)
+  are laid back into one island: the corners that belong stay (uv_tiles: the face's tile;
+  else the side joined by no-seam edges), the others are rebuilt from the face's 3D shape
+  and snapped onto the island's own vertex. Selected faces, or all visible; active UV map.
+  A face that would stay torn or come out mirrored is left as it was.
+
 ### Texture Tiles: a tiled object always lands on uv_tiles (2026-12-14)
 
 - Whenever a tiled object becomes active, or goes into Object or Edit Mode, uv_tiles is
