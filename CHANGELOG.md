@@ -16,7 +16,8 @@
   timer row and the close X are gone; the whole check (report, Fix All, Auto Layout
   Selected, Match Tiles) is one collapsible box.
 - The UV Check button no longer turns blue when open; a wide colour swatch carries the
-  state (green / amber), the button goes red only when there is work to do.
+  state: green under 5% of the surface wrong, orange 5-20%, red above 20% (the button
+  turns red too).
 
 ### Heal Torn UVs (2026-12-14)
 

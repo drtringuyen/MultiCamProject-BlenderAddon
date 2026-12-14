@@ -16,6 +16,7 @@ from bpy.props import EnumProperty, IntProperty, StringProperty
 
 from . import tiles, uv_check
 
+RED = (0.90, 0.22, 0.20)
 GREY, AMBER, BLUE, GREEN = ((0.35, 0.35, 0.35), (0.95, 0.62, 0.15), (0.25, 0.55, 0.95),
                             (0.25, 0.75, 0.30))
 _step = {}          # the pinned stepping row: {"obj", "map", "key", "i"}
@@ -23,6 +24,7 @@ _open = set()       # objects whose report is shown in the panel (no popup: the 
 
 
 OK_AREA_PCT = 5.0    # less of the surface than this wrong: green, nothing to worry about
+BAD_AREA_PCT = 20.0  # more than this: red; in between: orange
 
 
 def fix_area(rep):
@@ -31,7 +33,7 @@ def fix_area(rep):
 
 
 def state(obj):
-    """('NONE' | 'STALE' | 'FIX' | 'OK', report or None). STALE keeps the last
+    """('NONE' | 'STALE' | 'BAD' | 'FIX' | 'OK', report or None). STALE keeps the last
     report so its counts stay visible - errors never disappear by themselves."""
     hit = uv_check._cache.get(obj.name)
     if hit is None:
@@ -41,8 +43,12 @@ def state(obj):
         return 'STALE', rep
     # the layout only (uv_normal is kept up to date by Update Paint UV); under 5% of the
     # surface wrong counts as fine - the notes are only notes
-    if rep.fix_count(tiles.UV_FINAL) and fix_area(rep) >= OK_AREA_PCT:
-        return 'FIX', rep
+    if rep.fix_count(tiles.UV_FINAL):
+        a = fix_area(rep)
+        if a > BAD_AREA_PCT:
+            return 'BAD', rep
+        if a >= OK_AREA_PCT:
+            return 'FIX', rep
     return 'OK', rep
 
 
@@ -53,7 +59,7 @@ def _color_get(self):
     st, rep = state(obj)
     if st == 'STALE':
         return AMBER if rep.fix_count(tiles.UV_FINAL) else GREY
-    return {'NONE': GREY, 'FIX': AMBER, 'NOTE': BLUE, 'OK': GREEN}[st]
+    return {'NONE': GREY, 'BAD': RED, 'FIX': AMBER, 'OK': GREEN}[st]
 
 
 def _ago(t):
@@ -69,8 +75,8 @@ def button_text(obj):
     if st == 'STALE':
         return (f"UV Check · {n} to fix · mesh changed, check again" if n
                 else "UV Check · mesh changed, check again"), 'FILE_REFRESH'
-    if st == 'FIX':
-        return f"UV Check · {n} to fix", 'ERROR'
+    if st in ('FIX', 'BAD'):
+        return f"UV Check · {n} to fix · {fix_area(rep):.1f}% of the surface", 'ERROR'
     if n:
         return f"UV OK · {fix_area(rep):.1f}% of the surface off", 'CHECKMARK'
     return "UV OK", 'CHECKMARK'
@@ -91,7 +97,7 @@ def draw_button(layout, context, obj):
     text, icon = button_text(obj)
     st, _rep = state(obj)
     b = row.row(align=True)
-    b.alert = st == 'FIX'       # red when there is work, never the pressed blue
+    b.alert = st == 'BAD'       # red above 20% wrong, never the pressed blue
     b.operator("multicamproject.uv_check", text=text, icon=icon)
     if st != 'NONE':
         row.operator("multicamproject.uv_check_run", text="", icon='FILE_REFRESH')
