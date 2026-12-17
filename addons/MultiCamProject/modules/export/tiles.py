@@ -1843,6 +1843,41 @@ def _uv_data(obj):
     return seg, np.repeat(rgba, 2, axis=0), fill
 
 
+def _uv_warning_lines(obj):
+    """What to tell the artist when a tiled object has no uv_tiles map."""
+    from ..camera_project import core as cp
+    uvs = obj.data.uv_layers
+    lines = [f"{obj.name}: no {UV_FINAL} UV map - the tiles can't be shown"]
+    if uvs.get(LEGACY_UV) is not None:
+        lines.append(f"{LEGACY_UV} is its old name: leave Edit Mode and it is renamed to "
+                     f"{UV_FINAL}")
+        return lines
+    other = [u.name for u in uvs if u.name != cp.UV_NORMAL and not u.name.startswith("MCP_")]
+    if other:
+        lines.append("Your own layout? Rename that UV map to " + UV_FINAL
+                     + " (here: " + ", ".join(other) + ")")
+    lines.append("Or Texture Tiles > Auto Layout (all tiles) arranges " + cp.UV_NORMAL
+                 + " onto the tiles")
+    return lines
+
+
+def _draw_uv_warning(obj, region):
+    import blf
+    lines = _uv_warning_lines(obj)
+    font = 0
+    scale = bpy.context.preferences.system.ui_scale
+    blf.size(font, 14 * scale)
+    step = 20 * scale
+    y = region.height - 70 * scale
+    for i, text in enumerate(lines):
+        if i == 0:
+            blf.color(font, 1.0, 0.55, 0.15, 1.0)
+        else:
+            blf.color(font, 0.9, 0.9, 0.9, 1.0)
+        blf.position(font, 20 * scale, y - i * step, 0)
+        blf.draw(font, text)
+
+
 def _draw_uv():
     import blf
     import gpu
@@ -1851,9 +1886,6 @@ def _draw_uv():
     obj = _active_tiled(context)
     if obj is None or not tiles_of(obj).show_uv:
         return
-    uvs = obj.data.uv_layers
-    if uvs.active is None or uvs.active.name != UV_FINAL:
-        return              # Work on uv_normal: the plain UV Editor, no tiles
     space = context.space_data
     if space is None or getattr(space, "mode", "") != 'UV':
         return              # the UV Editor only, not over an image being inpainted
@@ -1861,6 +1893,12 @@ def _draw_uv():
     v2d = region.view2d if region else None
     if v2d is None:
         return
+    uvs = obj.data.uv_layers
+    if uvs.get(UV_FINAL) is None:
+        _draw_uv_warning(obj, region)
+        return
+    if uvs.active is None or uvs.active.name != UV_FINAL:
+        return              # Work on uv_normal: the plain UV Editor, no tiles
     t = tiles_of(obj)
     vs = _view_shift(obj)       # a shown tile sits on 0-1: the squares move with it
     x0, y0 = v2d.view_to_region(0.0, 0.0, clip=False)
